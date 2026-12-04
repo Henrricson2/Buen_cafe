@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Caja · La Casa del Buen Café</title>
+  <link rel="icon" href="img/icono.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@400;700&family=Nunito:wght@400;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+
+  <!-- =============== ACCESO (login / registro) =============== -->
+  <section id="pantalla-acceso">
+    <div class="tarjeta-acceso">
+      <span class="mariposa m1">🦋</span><span class="mariposa m2">🦋</span>
+      <img class="logo-grande" src="img/logo.png" alt="La Casa del Buen Café">
+      <h1 id="acceso-titulo">Caja registradora</h1>
+      <p class="sub" id="acceso-sub">Ingresa con tu usuario para empezar a vender</p>
+
+      <form id="form-login" autocomplete="off">
+        <label for="login-usuario">Usuario</label>
+        <input id="login-usuario" required placeholder="ej: maria">
+        <label for="login-clave">Contraseña</label>
+        <input id="login-clave" type="password" required placeholder="••••••">
+        <div id="login-error" class="error oculto"></div>
+        <button class="btn grande" type="submit">Entrar ☕</button>
+        <p class="cambiar">¿Eres nuevo en el equipo? <button type="button" class="link" data-ir="registro">Regístrate aquí</button></p>
+      </form>
+
+      <form id="form-registro" class="oculto" autocomplete="off">
+        <div id="aviso-primer-admin" class="aviso oculto">Eres la primera persona en registrarse: tu cuenta será la de <b>Administrador</b> (dueño). Podrás aprobar empleados, cambiar precios y ver todos los reportes.</div>
+        <div id="aviso-pendiente" class="aviso oculto">Tu cuenta quedará <b>pendiente</b> hasta que el administrador la apruebe.</div>
+        <label for="reg-nombre">Nombre completo</label>
+        <input id="reg-nombre" required placeholder="ej: María Pérez">
+        <label for="reg-usuario">Usuario</label>
+        <input id="reg-usuario" required placeholder="sin espacios, ej: maria" pattern="[A-Za-z0-9._\-]{3,}">
+        <label for="reg-clave">Contraseña</label>
+        <input id="reg-clave" type="password" required minlength="4" placeholder="mínimo 4 caracteres">
+        <label for="reg-clave2">Repite la contraseña</label>
+        <input id="reg-clave2" type="password" required minlength="4">
+        <div id="reg-error" class="error oculto"></div>
+        <button class="btn grande" type="submit">Crear cuenta 🦋</button>
+        <p class="cambiar">¿Ya tienes cuenta? <button type="button" class="link" data-ir="login">Inicia sesión</button></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- =============== APP =============== -->
+  <div id="app" class="oculto">
+    <header class="barra">
+      <img src="img/logo.png" alt="">
+      <div class="marca">La Casa del<br>Buen Café<small>CAJA REGISTRADORA</small></div>
+      <nav class="pestanas" id="pestanas"></nav>
+      <div class="usuario-actual">
+        <div><div class="nombre" id="yo-nombre"></div><div class="rol" id="yo-rol"></div></div>
+        <div class="avatar" id="yo-avatar"></div>
+        <button class="btn suave peq" id="btn-salir">Salir</button>
+      </div>
+    </header>
+
+    <main>
+      <!-- Vender -->
+      <section class="vista" id="vista-vender">
+        <div class="panel catalogo">
+          <div class="arriba">
+            <input id="buscar" type="search" placeholder="🔎 Buscar producto…">
+            <button class="btn suave peq" id="btn-libre">+ Producto libre</button>
+            <span id="estado-turno" style="margin-left:auto"></span>
+          </div>
+          <div class="categorias" id="categorias"></div>
+          <div class="productos" id="productos"></div>
+        </div>
+        <div class="panel ticket">
+          <div class="cuentas-abiertas" id="cuentas-abiertas"></div>
+          <div class="cab"><h2 id="ticket-titulo">Pedido nuevo</h2><span class="etiqueta" id="ticket-items">0 items</span></div>
+          <div class="cliente"><input id="ticket-cliente" placeholder="Mesa o nombre del cliente (opcional)"></div>
+          <div class="lineas" id="lineas"></div>
+          <div class="totales">
+            <div class="fila total"><span>Total</span><span id="ticket-total">$0</span></div>
+          </div>
+          <div class="acciones-ticket">
+            <button class="btn suave" id="btn-guardar-cuenta" title="Deja la cuenta abierta para cobrar después">💾 Guardar cuenta</button>
+            <button class="btn linea" id="btn-vaciar">Vaciar</button>
+            <button class="btn verde" id="btn-cobrar">Cobrar</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Ventas -->
+      <section class="vista" id="vista-ventas"></section>
+      <!-- Turno -->
+      <section class="vista" id="vista-turno"></section>
+      <!-- Reportes -->
+      <section class="vista" id="vista-reportes"></section>
+      <!-- Menú -->
+      <section class="vista" id="vista-menu"></section>
+      <!-- Empleados -->
+      <section class="vista" id="vista-empleados"></section>
+      <!-- Ajustes -->
+      <section class="vista" id="vista-ajustes"></section>
+    </main>
+  </div>
+
+  <div id="modal-raiz"></div>
+  <div id="toast"></div>
+  <div id="recibo"></div>
+  <input type="file" id="archivo-importar" accept=".json,application/json" class="oculto">
+
+  <script src="js/menu.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# Caja registradora · La Casa del Buen Café
+
+## Cómo abrirla
+1. Abre la carpeta `caja-buen-cafe`.
+2. Haz doble clic en **Abrir caja.bat** (o directamente en `index.html`).
+3. Se abre en el navegador (Chrome o Edge). No necesita instalar nada ni internet.
+
+Consejo: usa siempre el **mismo navegador en el mismo computador**, porque ahí quedan guardados los datos. Puedes crear un acceso directo de `Abrir caja.bat` en el escritorio.
+
+## Primera vez
+- La primera persona que se registra queda como **Administrador** (el dueño).
+- Al entrar te pide abrir el **turno** con la base de efectivo.
+
+## Empleados
+- Cada empleado se registra con su nombre, usuario y contraseña desde "Regístrate aquí".
+- La cuenta queda **pendiente** hasta que el administrador la apruebe en la pestaña **Empleados** (también puede crearlas él directamente).
+- Cada venta queda guardada con el nombre del empleado que la hizo.
+
+## Vender
+- Toca la categoría y el producto. Si tiene opciones (Caliente/Frío, sabor, etc.) te las pregunta.
+- **Guardar cuenta**: deja una mesa abierta para cobrar después.
+- **Cobrar**: eliges Efectivo, Nequi, Daviplata, Tarjeta, Transferencia o Bancolombia QR. En efectivo calcula el cambio.
+- Puedes imprimir el recibo.
+
+## Fin del día
+- En **Mi turno** cuentas el efectivo y la caja te dice si sobra o falta.
+- En **Reportes** (administrador) ves ventas por empleado, por método de pago, productos más vendidos, por día y por hora. Se puede exportar a Excel.
+
+## Respaldos (importante)
+Los datos se guardan dentro del navegador de este computador. En **Ajustes → Descargar respaldo** guarda una copia (archivo .json) y muévela a esta carpeta de OneDrive. Si cambias de computador o borras el historial del navegador, usa **Restaurar desde respaldo**.
+
+## Cambiar precios
+Pestaña **Menú** (administrador). Los cambios se guardan solos.
