@@ -36,3 +36,10 @@ Pestaña **Menú** (administrador). Los cambios se guardan solos.
 La caja se adapta sola a la pantalla del celular: las pestañas quedan abajo y el pedido se abre con el botón verde "Ver pedido".
 Para abrirla en el celular entra a **https://henrricson2.github.io/Buen_cafe/** (publicada con GitHub Pages). Desde Chrome (Android) o Safari (iPhone) se puede "Agregar a pantalla de inicio" y queda como una app con el logo, que funciona sin internet.
 Ojo: mientras no haya sincronización en la nube, cada dispositivo guarda sus propios datos (el celular no ve las ventas del PC y viceversa).
+
+## Imprimir recibos (papel térmico)
+En **Ajustes → Papel de la impresora** elige **Rollo térmico 80 mm** o **58 mm**. El recibo sale del ancho del rollo y del largo justo.
+La primera vez, en la ventana de impresión:
+1. En **Destino** elige tu impresora térmica (no "Guardar como PDF" ni la impresora de hojas).
+2. En **Más opciones**: Márgenes **Ninguno**, Escala **Predeterminada (100%)** y quita la marca de **Encabezados y pies de página**.
+Chrome y Edge recuerdan esa configuración para las siguientes impresiones.

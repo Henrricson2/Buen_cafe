@@ -433,19 +433,41 @@
       setTimeout(() => m.querySelector("[data-ok]").focus(), 40);
     });
   }
+  // Papel térmico: 80 mm (área imprimible ~72 mm) o 58 mm (~48 mm)
+  const PAPELES = { "80": { ancho: "72mm", letra: "11.5px" }, "58": { ancho: "48mm", letra: "9.5px" } };
+  function estiloPapel() {
+    const papel = PAPELES[db.negocio.papel] ? db.negocio.papel : "80";
+    const cfg = PAPELES[papel];
+    const r = $("#recibo");
+    r.style.setProperty("--ancho-recibo", cfg.ancho);
+    r.style.setProperty("--letra-recibo", cfg.letra);
+    // medir el alto real del recibo para que la hoja tenga exactamente el largo necesario
+    r.classList.add("midiendo");
+    const altoMm = Math.ceil(r.offsetHeight * 25.4 / 96) + 12;
+    r.classList.toggle("midiendo", false);
+    let st = $("#estilo-papel");
+    if (!st) { st = document.createElement("style"); st.id = "estilo-papel"; document.head.appendChild(st); }
+    st.textContent = `@page { size: ${papel}mm ${Math.max(altoMm, 60)}mm; margin: 0; }`;
+  }
   function imprimirRecibo(v) {
     const n = db.negocio;
     $("#recibo").innerHTML = `
       <img src="img/logo.png" alt="">
       <div class="c"><b>${esc(n.nombre)}</b>${n.nit ? "<br>NIT " + esc(n.nit) : ""}${n.direccion ? "<br>" + esc(n.direccion) : ""}${n.telefono ? "<br>Tel. " + esc(n.telefono) : ""}</div>
+      <hr>
       <p>Recibo #${v.numero}<br>${new Date(v.fecha).toLocaleString("es-CO")}<br>Atendió: ${esc(v.usuarioNombre)}${v.cliente ? "<br>Cliente: " + esc(v.cliente) : ""}</p>
-      <table>${v.items.map((i) => `<tr><td>${i.cant} ${esc(i.nombre)}${i.opcion ? " (" + esc(i.opcion) + ")" : ""}</td><td class="num">${plata(i.precio * i.cant)}</td></tr>`).join("")}
-      <tr><td><b>TOTAL</b></td><td class="num"><b>${plata(v.total)}</b></td></tr>
+      <hr>
+      <table>${v.items.map((i) => `<tr><td>${i.cant} ${esc(i.nombre)}${i.opcion ? " (" + esc(i.opcion) + ")" : ""}</td><td class="num">${plata(i.precio * i.cant)}</td></tr>`).join("")}</table>
+      <hr>
+      <table><tr class="total"><td>TOTAL</td><td class="num">${plata(v.total)}</td></tr>
       <tr><td>${esc(v.metodo)}</td><td class="num">${plata(v.recibido)}</td></tr>
       ${v.cambio > 0 ? `<tr><td>Cambio</td><td class="num">${plata(v.cambio)}</td></tr>` : ""}</table>
       ${v.estado === "anulada" ? "<p class='c'><b>*** ANULADA ***</b></p>" : ""}
+      <hr>
       <p class="c">${esc(n.mensaje)}</p>`;
-    setTimeout(() => window.print(), 100);
+    const img = $("#recibo img");
+    const imprimir = () => { estiloPapel(); setTimeout(() => window.print(), 50); };
+    if (img.complete) imprimir(); else { img.onload = imprimir; img.onerror = imprimir; }
   }
 
   // ================================================================ TURNOS
@@ -752,6 +774,8 @@
           <label>Dirección</label><input data-n="direccion" value="${esc(n.direccion)}">
           <label>Teléfono</label><input data-n="telefono" value="${esc(n.telefono)}">
           <label>Mensaje al final del recibo</label><input data-n="mensaje" value="${esc(n.mensaje)}">
+          <label>Papel de la impresora</label>
+          <select data-n="papel"><option value="80" ${n.papel !== "58" ? "selected" : ""}>Rollo térmico 80 mm</option><option value="58" ${n.papel === "58" ? "selected" : ""}>Rollo térmico 58 mm</option></select>
         </div>
         <div class="panel"><h3>Copias de seguridad</h3>
           <p>Todos los datos (ventas, empleados, menú) se guardan <b>en este computador, dentro del navegador</b>. Descarga un respaldo cada día y guárdalo en tu carpeta de OneDrive para no perder nada.</p>
