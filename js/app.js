@@ -302,7 +302,8 @@
     $("#cuentas-abiertas").innerHTML = db.cuentas.length
       ? db.cuentas.map((c) => `<button class="chip-cuenta" data-c="${c.id}" title="Abierta por ${esc(c.usuarioNombre)}">🪑 ${esc(c.cliente || "Sin nombre")} · ${plata(totalItems(c.items))}</button>`).join("")
       : "";
-    $$("#cuentas-abiertas [data-c]").forEach((b) => b.onclick = () => abrirCuenta(b.dataset.c));
+    $("#cuentas-movil").innerHTML = $("#cuentas-abiertas").innerHTML;
+    $$("#cuentas-abiertas [data-c], #cuentas-movil [data-c]").forEach((b) => b.onclick = () => abrirCuenta(b.dataset.c));
 
     $("#ticket-titulo").textContent = pedido.cuentaId ? "Cuenta abierta" : "Pedido nuevo";
     $("#ticket-cliente").value = pedido.cliente;
@@ -322,12 +323,20 @@
     $("#btn-cobrar").disabled = !pedido.items.length;
     $("#btn-guardar-cuenta").disabled = !pedido.items.length;
     $("#btn-cobrar").textContent = pedido.items.length ? "Cobrar " + plata(totalItems(pedido.items)) : "Cobrar";
+    // barra flotante en celular
+    $("#barra-pedido").classList.toggle("vacia", !pedido.items.length);
+    $("#barra-pedido-n").textContent = "🛒 Ver pedido (" + n + ")";
+    $("#barra-pedido-t").textContent = plata(totalItems(pedido.items));
+    if (!pedido.items.length && !pedido.cuentaId) verTicket(false);
   }
+  function verTicket(si) { $("#vista-vender").classList.toggle("ticket-abierto", si); }
+  $("#barra-pedido").addEventListener("click", () => verTicket(true));
+  $("#btn-cerrar-ticket").addEventListener("click", () => verTicket(false));
   $("#ticket-cliente").addEventListener("input", (e) => { pedido.cliente = e.target.value; });
 
   function abrirCuenta(id) {
     const c = db.cuentas.find((x) => x.id === id); if (!c) return;
-    const cargarla = () => { pedido = { cuentaId: c.id, cliente: c.cliente, items: JSON.parse(JSON.stringify(c.items)) }; pintarTicket(); toast("Cuenta de " + (c.cliente || "cliente") + " cargada"); };
+    const cargarla = () => { pedido = { cuentaId: c.id, cliente: c.cliente, items: JSON.parse(JSON.stringify(c.items)) }; pintarTicket(); verTicket(true); toast("Cuenta de " + (c.cliente || "cliente") + " cargada"); };
     if (pedido.items.length && pedido.cuentaId !== id)
       confirmar("Cambiar de cuenta", "El pedido actual no está guardado. ¿Quieres reemplazarlo?", "Sí, cambiar", cargarla);
     else cargarla();
