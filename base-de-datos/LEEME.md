@@ -1,6 +1,18 @@
 # Base de datos SQLite (.db) de la caja
 
-La caja sigue guardando todo en el navegador (así funciona sin internet). Cuando quieras **hacer consultas e informes**, sácala como base de datos SQLite:
+La caja sigue guardando todo en el navegador (así funciona sin internet). Cuando quieras **hacer consultas e informes**, tienes dos opciones:
+
+## Opción A · Que se actualice sola en OneDrive (recomendada)
+
+Funciona en el **computador** con **Chrome o Edge**.
+
+1. Entra como administrador → **Ajustes** → **📁 Elegir dónde guardar buen_cafe.db**.
+2. Elige tu carpeta de OneDrive (por ejemplo `Documentos › Buen_cafe › base-de-datos`) y pulsa Guardar. Si Chrome pregunta, elige **Permitir en cada visita**.
+3. Listo: después de cada venta, turno o cambio de precios la caja reescribe el archivo en un par de segundos y OneDrive lo sube a la nube solo.
+
+Si al abrir la caja otro día aparece el botón verde **Reactivar guardado automático**, tócalo una vez (Chrome pide confirmar el permiso). Las ventas hechas en el celular no llegan a ese archivo mientras no haya sincronización entre dispositivos.
+
+## Opción B · Descargarla a mano
 
 1. Entra como administrador → **Ajustes** → **🗄️ Descargar base de datos (.db)**.
 2. Se descarga `buen_cafe_AAAA-MM-DD_HHMM.db` con todo: menú, empleados, turnos, ventas, productos vendidos y cuentas abiertas. (Las contraseñas no se incluyen.)

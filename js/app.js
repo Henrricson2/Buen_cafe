@@ -79,7 +79,7 @@
     if (!db || !db.usuarios) { db = dbNueva(); guardar(); }
   }
   function guardar() {
-    try { localStorage.setItem(CLAVE_DB, JSON.stringify(db)); }
+    try { localStorage.setItem(CLAVE_DB, JSON.stringify(db)); if (window.BaseDatosCaja) BaseDatosCaja.auto.programar(); }
     catch (e) { alerta("No se pudo guardar", "El navegador no permitió guardar los datos. Haz un respaldo desde Ajustes."); }
   }
 
@@ -186,12 +186,12 @@
     $("#yo-rol").textContent = u.rol === "admin" ? "Administrador" : "Empleado";
     $("#yo-avatar").textContent = iniciales(u.nombre);
     pedido = nuevoPedido(); catActiva = "todas";
-    pintarPestanas(); irA("vender");
+    pintarPestanas(); irA("vender"); pintarAvisoAuto();
     if (!turnoAbierto()) setTimeout(() => modalAbrirTurno(), 250);
     else toast("¡Hola de nuevo, " + u.nombre.split(" ")[0] + "!");
   }
   $("#btn-salir").addEventListener("click", () => {
-    const salir = () => { yo = null; try { sessionStorage.removeItem(CLAVE_SESION); } catch (e) { } mostrarAcceso("login"); };
+    const salir = () => { yo = null; try { sessionStorage.removeItem(CLAVE_SESION); } catch (e) { } mostrarAcceso("login"); pintarAvisoAuto(); };
     if (pedido.items.length) confirmar("¿Salir?", "Tienes un pedido sin cobrar. Si sales se perderá (puedes usar <b>Guardar cuenta</b> antes).", "Salir de todos modos", salir);
     else salir();
   });
@@ -781,6 +781,9 @@
           <p>Todos los datos (ventas, empleados, menú) se guardan <b>en este computador, dentro del navegador</b>. Descarga un respaldo cada día y guárdalo en tu carpeta de OneDrive para no perder nada.</p>
           <p><button class="btn verde" id="aj-exp">⬇ Descargar respaldo</button></p>
           <p><button class="btn suave" id="aj-imp">⬆ Restaurar desde respaldo</button></p>
+          <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
+          <h3>Base de datos automática (.db)</h3>
+          <div id="aj-auto"></div>
           <p><button class="btn suave" id="aj-db">🗄️ Descargar base de datos (.db)</button></p>
           <p style="font-size:.85rem;color:var(--cafe-suave)">La base de datos SQLite sirve para hacer consultas e informes (por ejemplo con <b>DB Browser for SQLite</b>). Para restaurar la caja usa el respaldo .json.</p>
           <p style="font-size:.9rem;color:var(--cafe-suave)">Ventas registradas: ${db.ventas.length} · Empleados: ${db.usuarios.length} · Productos: ${db.productos.length}</p>
@@ -793,9 +796,49 @@
     $("#aj-exp").onclick = exportarJSON;
     $("#aj-imp").onclick = () => $("#archivo-importar").click();
     $("#aj-db").onclick = exportarBaseDatos;
+    pintarAutoDB();
     $("#aj-menu").onclick = () => confirmar("Restaurar menú", "Se reemplazarán todos los productos y precios por los del menú original. Las ventas no se tocan.", "Restaurar", () => {
       const nueva = dbNueva(); db.productos = nueva.productos; db.categorias = nueva.categorias; guardar(); toast("Menú restaurado");
     });
+  }
+  // ---- base de datos que se actualiza sola (Chrome/Edge en el computador)
+  const AUTO = window.BaseDatosCaja && BaseDatosCaja.auto;
+  function pintarAutoDB() {
+    const caja = $("#aj-auto"); if (!caja || !AUTO) return;
+    if (!AUTO.soportado()) {
+      caja.innerHTML = `<p style="font-size:.9rem">Para que la base de datos se guarde sola en tu carpeta de OneDrive abre la caja en el <b>computador</b> con <b>Chrome</b> o <b>Edge</b>. En este navegador o en el celular usa el botón de descarga.</p>`;
+      return;
+    }
+    if (!AUTO.handle) {
+      caja.innerHTML = `<p style="font-size:.9rem">Elige una vez dónde guardar el archivo (por ejemplo tu carpeta <b>OneDrive › Buen_cafe</b>) y la caja lo actualizará sola después de cada venta, turno o cambio de precios. OneDrive lo sincroniza a la nube automáticamente.</p>
+        <p><button class="btn verde" id="aj-auto-elegir">📁 Elegir dónde guardar buen_cafe.db</button></p>`;
+      $("#aj-auto-elegir").onclick = () => AUTO.elegir().then(() => toast("✔ Base de datos conectada")).catch((e) => { if (e.name !== "AbortError") alerta("No se pudo conectar", esc(e.message)); });
+      return;
+    }
+    const est = { activo: '<span class="etiqueta verde">Activo</span>', guardando: '<span class="etiqueta">Guardando…</span>', sin_permiso: '<span class="etiqueta">Falta permiso</span>' }[AUTO.estado] || "";
+    caja.innerHTML = `<p style="font-size:.9rem">Archivo: <b>${esc(AUTO.handle.name)}</b> ${est}<br>
+      ${AUTO.ultimo ? "Última actualización: " + fechaHora(AUTO.ultimo) : ""}${AUTO.error ? `<br><span style="color:#b00">Error: ${esc(AUTO.error)}</span>` : ""}</p>
+      <p>${AUTO.estado === "sin_permiso" ? '<button class="btn verde peq" id="aj-auto-react">Permitir que la caja guarde el archivo</button> ' : '<button class="btn suave peq" id="aj-auto-ya">Actualizar ahora</button> '}
+      <button class="btn linea peq" id="aj-auto-off">Desconectar</button></p>`;
+    const r = $("#aj-auto-react"); if (r) r.onclick = () => AUTO.reactivar();
+    const y = $("#aj-auto-ya"); if (y) y.onclick = () => AUTO.guardarAhora();
+    $("#aj-auto-off").onclick = () => confirmar("Desconectar", "La caja dejará de actualizar el archivo. El archivo no se borra.", "Desconectar", () => AUTO.desconectar());
+  }
+  if (AUTO) {
+    AUTO.alCambiar = () => { pintarAutoDB(); pintarAvisoAuto(); };
+    AUTO.iniciar(() => db);
+  }
+  // Chrome pide confirmar el permiso al volver a abrir la caja: el primer toque lo reactiva
+  function pintarAvisoAuto() {
+    let b = $("#aviso-auto-db");
+    if (AUTO && AUTO.estado === "sin_permiso" && yo && esAdmin()) {
+      if (!b) {
+        b = document.createElement("button"); b.id = "aviso-auto-db"; b.className = "btn verde peq";
+        b.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:50;box-shadow:0 4px 14px rgba(0,0,0,.2)";
+        b.textContent = "🗄️ Reactivar guardado automático del .db"; b.onclick = () => AUTO.reactivar();
+        document.body.appendChild(b);
+      }
+    } else if (b) b.remove();
   }
   async function exportarBaseDatos() {
     const btn = $("#aj-db"); if (btn) { btn.disabled = true; btn.textContent = "⏳ Preparando base de datos…"; }

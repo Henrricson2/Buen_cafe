@@ -30,7 +30,7 @@ Consejo: usa siempre el **mismo navegador en el mismo computador**, porque ahí 
 Los datos se guardan dentro del navegador de este computador. En **Ajustes → Descargar respaldo** guarda una copia (archivo .json) y muévela a esta carpeta de OneDrive. Si cambias de computador o borras el historial del navegador, usa **Restaurar desde respaldo**.
 
 ## Base de datos para consultas (.db)
-En **Ajustes → Descargar base de datos (.db)** sale un archivo SQLite con todas las ventas, turnos, empleados y el menú, listo para consultas e informes (por ejemplo con DB Browser for SQLite). Ver [base-de-datos/LEEME.md](base-de-datos/LEEME.md) y las consultas de ejemplo en `base-de-datos/consultas_ejemplo.sql`.
+En **Ajustes → Elegir dónde guardar buen_cafe.db** (Chrome o Edge en el computador) la caja mantiene un archivo SQLite actualizado solo en tu carpeta de OneDrive después de cada venta. También puedes usar **Descargar base de datos (.db)**. El archivo trae todas las ventas, turnos, empleados y el menú, listo para consultas e informes (por ejemplo con DB Browser for SQLite). Ver [base-de-datos/LEEME.md](base-de-datos/LEEME.md) y las consultas de ejemplo en `base-de-datos/consultas_ejemplo.sql`.
 
 ## Cambiar precios
 Pestaña **Menú** (administrador). Los cambios se guardan solos.

@@ -390,5 +390,73 @@ ORDER BY c.orden, p.nombre, o.orden;
     return construirBaseDatos(SQL, datos);
   }
 
-  raiz.BaseDatosCaja = { ESQUEMA, VERSION_ESQUEMA, construirBaseDatos, exportarSQLite };
+  // ---------------------------------------------------------------- guardado automático en un archivo
+  // Usa la API de acceso a archivos de Chrome/Edge en el computador: el usuario
+  // elige una vez dónde va el .db (por ejemplo su carpeta de OneDrive) y la caja
+  // lo reescribe después de cada cambio. OneDrive lo sincroniza solo.
+  const IDB = "buencafe_archivos", ALMACEN = "handles", CLAVE = "auto_db";
+  const soportaArchivo = () => typeof raiz.showSaveFilePicker === "function";
+  function idb(modo, fn) {
+    return new Promise((ok, mal) => {
+      const r = indexedDB.open(IDB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(ALMACEN);
+      r.onerror = () => mal(r.error);
+      r.onsuccess = () => {
+        const tx = r.result.transaction(ALMACEN, modo); const st = tx.objectStore(ALMACEN);
+        const q = fn(st); tx.oncomplete = () => { r.result.close(); ok(q && q.result); }; tx.onerror = () => mal(tx.error);
+      };
+    });
+  }
+  const auto = {
+    handle: null, estado: "apagado", ultimo: null, error: null, alCambiar: null, _datos: null, _escribiendo: false, _pendiente: false, _timer: null,
+    soportado: soportaArchivo,
+    _avisar() { if (this.alCambiar) this.alCambiar(this); },
+    async iniciar(obtenerDatos) {
+      this._datos = obtenerDatos;
+      try { this.handle = (await idb("readonly", (st) => st.get(CLAVE))) || null; } catch (e) { this.handle = null; }
+      if (this.handle) await this._revisarPermiso(false);
+      this._avisar();
+    },
+    async _revisarPermiso(pedir) {
+      const op = { mode: "readwrite" };
+      let p = this.handle.queryPermission ? await this.handle.queryPermission(op) : "granted";
+      if (p !== "granted" && pedir && this.handle.requestPermission) p = await this.handle.requestPermission(op);
+      this.estado = p === "granted" ? "activo" : "sin_permiso";
+      return p === "granted";
+    },
+    async elegir() {
+      const h = await raiz.showSaveFilePicker({ suggestedName: "buen_cafe.db", types: [{ description: "Base de datos SQLite", accept: { "application/vnd.sqlite3": [".db"] } }] });
+      await this.conectar(h);
+    },
+    async conectar(h) {
+      this.handle = h; await idb("readwrite", (st) => st.put(h, CLAVE));
+      await this._revisarPermiso(true); this._avisar();
+      if (this.estado === "activo") await this.guardarAhora();
+    },
+    async reactivar() { if (this.handle && (await this._revisarPermiso(true))) { this._avisar(); await this.guardarAhora(); } else this._avisar(); },
+    async desconectar() { this.handle = null; this.estado = "apagado"; this.ultimo = null; this.error = null; await idb("readwrite", (st) => st.delete(CLAVE)); this._avisar(); },
+    programar() {
+      if (!this.handle || this.estado !== "activo") return;
+      clearTimeout(this._timer); this._timer = setTimeout(() => this.guardarAhora(), 1200);
+    },
+    async guardarAhora() {
+      if (!this.handle || this.estado !== "activo") return;
+      if (this._escribiendo) { this._pendiente = true; return; }
+      this._escribiendo = true; this.estado = "guardando"; this._avisar();
+      try {
+        const bytes = await exportarSQLite(this._datos());
+        const w = await this.handle.createWritable();
+        await w.write(bytes); await w.close();
+        this.ultimo = new Date(); this.error = null; this.estado = "activo";
+      } catch (e) {
+        this.error = (e && e.message) || String(e);
+        this.estado = e && e.name === "NotAllowedError" ? "sin_permiso" : "activo";
+      } finally {
+        this._escribiendo = false; this._avisar();
+        if (this._pendiente) { this._pendiente = false; this.programar(); }
+      }
+    }
+  };
+
+  raiz.BaseDatosCaja = { ESQUEMA, VERSION_ESQUEMA, construirBaseDatos, exportarSQLite, auto };
 })(typeof window !== "undefined" ? window : globalThis);
