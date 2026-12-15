@@ -79,7 +79,7 @@
     if (!db || !db.usuarios) { db = dbNueva(); guardar(); }
   }
   function guardar() {
-    try { localStorage.setItem(CLAVE_DB, JSON.stringify(db)); if (window.BaseDatosCaja) BaseDatosCaja.auto.programar(); }
+    try { localStorage.setItem(CLAVE_DB, JSON.stringify(db)); if (window.BaseDatosCaja) BaseDatosCaja.auto.programar(); if (window.CajaNube) CajaNube.programar(); }
     catch (e) { alerta("No se pudo guardar", "El navegador no permitió guardar los datos. Haz un respaldo desde Ajustes."); }
   }
 
@@ -782,6 +782,9 @@
           <p><button class="btn verde" id="aj-exp">⬇ Descargar respaldo</button></p>
           <p><button class="btn suave" id="aj-imp">⬆ Restaurar desde respaldo</button></p>
           <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
+          <h3>☁️ Base de datos compartida en OneDrive</h3>
+          <div id="aj-nube"></div>
+          <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
           <h3>Base de datos automática (.db)</h3>
           <div id="aj-auto"></div>
           <p><button class="btn suave" id="aj-db">🗄️ Descargar base de datos (.db)</button></p>
@@ -796,11 +799,54 @@
     $("#aj-exp").onclick = exportarJSON;
     $("#aj-imp").onclick = () => $("#archivo-importar").click();
     $("#aj-db").onclick = exportarBaseDatos;
-    pintarAutoDB();
+    pintarAutoDB(); pintarNubeAjustes();
     $("#aj-menu").onclick = () => confirmar("Restaurar menú", "Se reemplazarán todos los productos y precios por los del menú original. Las ventas no se tocan.", "Restaurar", () => {
       const nueva = dbNueva(); db.productos = nueva.productos; db.categorias = nueva.categorias; guardar(); toast("Menú restaurado");
     });
   }
+  // ---- base de datos compartida en OneDrive (todos los equipos)
+  const NUBE = window.CajaNube;
+  const TXT_NUBE = { conectando: "Conectando…", sincronizando: "Sincronizando…", ok: "Sincronizado", error: "Error", sin_internet: "Sin internet (se sube al volver)", desconectado: "Sin conectar" };
+  function pintarNubeAjustes() {
+    const caja = $("#aj-nube"); if (!caja || !NUBE) return;
+    if (!NUBE.configurada()) { caja.innerHTML = `<p style="font-size:.9rem">Aún no está configurada (falta el ID de aplicación de Microsoft).</p>`; return; }
+    if (!NUBE.disponible()) { caja.innerHTML = `<p style="font-size:.9rem">Para usar la base compartida abre la caja desde <b>https://henrricson2.github.io/Buen_cafe/</b> (no desde el archivo .bat).</p>`; return; }
+    caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos (PC y celulares) usan el mismo archivo <b>buen_cafe.db</b> de tu OneDrive. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
+      <p>${NUBE.estado === "desconectado" ? '<button class="btn verde peq" id="aj-nube-con">Conectar con OneDrive</button>' : '<button class="btn suave peq" id="aj-nube-ya">Sincronizar ahora</button> <button class="btn linea peq" id="aj-nube-off">Desconectar este equipo</button>'}</p>`;
+    const c = $("#aj-nube-con"); if (c) c.onclick = () => NUBE.conectar();
+    const y = $("#aj-nube-ya"); if (y) y.onclick = () => NUBE.sincronizar();
+    const o = $("#aj-nube-off"); if (o) o.onclick = () => confirmar("Desconectar", "Este equipo dejará de compartir datos con OneDrive hasta que lo vuelvas a conectar.", "Desconectar", () => NUBE.desconectar());
+  }
+  // indicador flotante (también en la pantalla de ingreso, para conectar un equipo nuevo)
+  function pintarChipNube() {
+    let ch = $("#chip-nube");
+    if (!NUBE || !NUBE.configurada() || !NUBE.disponible()) { if (ch) ch.remove(); return; }
+    if (!ch) {
+      ch = document.createElement("button"); ch.id = "chip-nube"; ch.className = "btn peq";
+      ch.style.cssText = "position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:60;box-shadow:0 3px 12px rgba(0,0,0,.18);font-size:.8rem";
+      ch.onclick = () => { if (NUBE.estado === "desconectado") NUBE.conectar(); else NUBE.sincronizar(); };
+      document.body.appendChild(ch);
+    }
+    const des = NUBE.estado === "desconectado";
+    ch.classList.toggle("verde", des); ch.classList.toggle("suave", !des);
+    ch.textContent = des ? "☁️ Conectar con OneDrive" : "☁️ " + (TXT_NUBE[NUBE.estado] || NUBE.estado);
+    ch.title = NUBE.error || "";
+  }
+  if (NUBE) {
+    NUBE.alCambiar = () => { pintarChipNube(); if (vista === "ajustes" && yo) pintarNubeAjustes(); };
+  }
+  function reemplazarDesdeNube(nuevo) {
+    db = nuevo;
+    try { localStorage.setItem(CLAVE_DB, JSON.stringify(db)); } catch (e) { }
+    if (window.BaseDatosCaja) BaseDatosCaja.auto.programar();
+    if (yo) {
+      const u = db.usuarios.find((x) => x.id === yo.id && x.estado === "activo");
+      if (!u) { yo = null; mostrarAcceso("login"); return; }
+      yo = u;
+      if (!$("#modal-raiz").innerHTML && !document.activeElement.matches("input, textarea, select")) irA(vista);
+    } else if (!$("#pantalla-acceso").classList.contains("oculto")) mostrarAcceso("login");
+  }
+
   // ---- base de datos que se actualiza sola (Chrome/Edge en el computador)
   const AUTO = window.BaseDatosCaja && BaseDatosCaja.auto;
   function pintarAutoDB() {
@@ -878,4 +924,5 @@
   try { idSesion = sessionStorage.getItem(CLAVE_SESION); } catch (e) { }
   const u = idSesion && db.usuarios.find((x) => x.id === idSesion && x.estado === "activo");
   if (u) iniciarSesion(u); else mostrarAcceso("login");
+  if (NUBE) NUBE.iniciar({ obtener: () => db, reemplazar: reemplazarDesdeNube });
 })();

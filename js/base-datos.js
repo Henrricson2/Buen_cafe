@@ -293,7 +293,10 @@ ORDER BY c.orden, p.nombre, o.orden;
   const n = (x) => (x == null || x === "" || isNaN(Number(x)) ? null : Math.round(Number(x)));
   const t = (x) => (x == null || String(x).trim() === "" ? null : String(x));
 
-  function construirBaseDatos(SQL, datos) {
+  // opciones.conModelo: guarda además los datos completos de la caja (incluye claves cifradas)
+  // en la tabla caja_datos, para que otros equipos puedan cargarlos (sincronización OneDrive).
+  function construirBaseDatos(SQL, datos, opciones) {
+    opciones = opciones || {};
     const bd = new SQL.Database();
     try {
       bd.exec(ESQUEMA);
@@ -321,9 +324,9 @@ ORDER BY c.orden, p.nombre, o.orden;
         catDeProducto[p.id] = catIds.has(p.cat) ? p.cat : null;
         return [p.id, catDeProducto[p.id], p.nombre, n(p.precio) || 0, p.activo === false ? 0 : 1, t(p.titulo)];
       }));
-      const opciones = [];
-      prods.forEach((p) => (p.opciones || []).forEach((o, i) => opciones.push([p.id, i + 1, o.etq, n(o.precio)])));
-      ins("INSERT INTO producto_opciones (producto_id, orden, etiqueta, precio) VALUES (?, ?, ?, ?)", opciones);
+      const filasOpciones = [];
+      prods.forEach((p) => (p.opciones || []).forEach((o, i) => filasOpciones.push([p.id, i + 1, o.etq, n(o.precio)])));
+      ins("INSERT INTO producto_opciones (producto_id, orden, etiqueta, precio) VALUES (?, ?, ?, ?)", filasOpciones);
 
       const usuarios = datos.usuarios || [];
       ins("INSERT INTO empleados VALUES (?, ?, ?, ?, ?, ?)", usuarios.map((u) => [
@@ -361,6 +364,11 @@ ORDER BY c.orden, p.nombre, o.orden;
       });
       stC.free(); stCI.free();
 
+      if (opciones.conModelo) {
+        bd.exec("CREATE TABLE caja_datos (clave TEXT PRIMARY KEY, json TEXT NOT NULL)");
+        ins("INSERT INTO caja_datos VALUES (?, ?)", [["modelo", JSON.stringify(datos)]]);
+      }
+
       bd.exec("COMMIT");
       const malas = bd.exec("PRAGMA foreign_key_check");
       if (malas.length) throw new Error("Datos inconsistentes: " + JSON.stringify(malas[0].values.slice(0, 3)));
@@ -385,10 +393,20 @@ ORDER BY c.orden, p.nombre, o.orden;
     }
     return cargaSQL;
   }
-  async function exportarSQLite(datos) {
+  async function exportarSQLite(datos, opciones) {
     const SQL = await cargarSQL();
-    return construirBaseDatos(SQL, datos);
+    return construirBaseDatos(SQL, datos, opciones);
   }
+  // Lee los datos completos de la caja guardados en un .db (null si el archivo no los trae)
+  function leerModelo(SQL, bytes) {
+    if (!bytes || !bytes.length) return null;
+    const bd = new SQL.Database(bytes);
+    try {
+      const t = bd.exec("SELECT json FROM caja_datos WHERE clave = 'modelo'");
+      return t.length ? JSON.parse(t[0].values[0][0]) : null;
+    } catch (e) { return null; } finally { bd.close(); }
+  }
+  async function leerModeloDe(bytes) { return leerModelo(await cargarSQL(), bytes); }
 
   // ---------------------------------------------------------------- guardado automático en un archivo
   // Usa la API de acceso a archivos de Chrome/Edge en el computador: el usuario
@@ -458,5 +476,5 @@ ORDER BY c.orden, p.nombre, o.orden;
     }
   };
 
-  raiz.BaseDatosCaja = { ESQUEMA, VERSION_ESQUEMA, construirBaseDatos, exportarSQLite, auto };
+  raiz.BaseDatosCaja = { ESQUEMA, VERSION_ESQUEMA, construirBaseDatos, exportarSQLite, leerModelo, leerModeloDe, auto };
 })(typeof window !== "undefined" ? window : globalThis);
