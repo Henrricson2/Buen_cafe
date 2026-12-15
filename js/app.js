@@ -781,6 +781,8 @@
           <p>Todos los datos (ventas, empleados, menú) se guardan <b>en este computador, dentro del navegador</b>. Descarga un respaldo cada día y guárdalo en tu carpeta de OneDrive para no perder nada.</p>
           <p><button class="btn verde" id="aj-exp">⬇ Descargar respaldo</button></p>
           <p><button class="btn suave" id="aj-imp">⬆ Restaurar desde respaldo</button></p>
+          <p><button class="btn suave" id="aj-db">🗄️ Descargar base de datos (.db)</button></p>
+          <p style="font-size:.85rem;color:var(--cafe-suave)">La base de datos SQLite sirve para hacer consultas e informes (por ejemplo con <b>DB Browser for SQLite</b>). Para restaurar la caja usa el respaldo .json.</p>
           <p style="font-size:.9rem;color:var(--cafe-suave)">Ventas registradas: ${db.ventas.length} · Empleados: ${db.usuarios.length} · Productos: ${db.productos.length}</p>
           <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
           <h3>Zona de cuidado</h3>
@@ -790,9 +792,23 @@
     $$("[data-n]").forEach((i) => i.addEventListener("change", () => { n[i.dataset.n] = i.value.trim(); guardar(); toast("✔ Guardado"); }));
     $("#aj-exp").onclick = exportarJSON;
     $("#aj-imp").onclick = () => $("#archivo-importar").click();
+    $("#aj-db").onclick = exportarBaseDatos;
     $("#aj-menu").onclick = () => confirmar("Restaurar menú", "Se reemplazarán todos los productos y precios por los del menú original. Las ventas no se tocan.", "Restaurar", () => {
       const nueva = dbNueva(); db.productos = nueva.productos; db.categorias = nueva.categorias; guardar(); toast("Menú restaurado");
     });
+  }
+  async function exportarBaseDatos() {
+    const btn = $("#aj-db"); if (btn) { btn.disabled = true; btn.textContent = "⏳ Preparando base de datos…"; }
+    try {
+      const bytes = await window.BaseDatosCaja.exportarSQLite(db);
+      const f = new Date();
+      descargar(`buen_cafe_${diaLocal(f)}_${pad(f.getHours())}${pad(f.getMinutes())}.db`, bytes, "application/vnd.sqlite3");
+      toast("Base de datos descargada");
+    } catch (e) {
+      alerta("No se pudo crear la base de datos", esc(e.message || e));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🗄️ Descargar base de datos (.db)"; }
+    }
   }
   function exportarJSON() {
     const f = new Date();

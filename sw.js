@@ -1,6 +1,6 @@
 // Permite que la caja funcione sin internet una vez instalada en el celular.
-const CACHE = "caja-buen-cafe-v3";
-const ARCHIVOS = ["./", "index.html", "css/estilos.css", "js/app.js", "js/menu.js", "img/logo.png", "img/icono.png", "img/icono-192.png", "img/icono-512.png", "manifest.webmanifest"];
+const CACHE = "caja-buen-cafe-v4";
+const ARCHIVOS = ["./", "index.html", "css/estilos.css", "js/app.js", "js/menu.js", "js/base-datos.js", "img/logo.png", "img/icono.png", "img/icono-192.png", "img/icono-512.png", "manifest.webmanifest"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARCHIVOS))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))));
