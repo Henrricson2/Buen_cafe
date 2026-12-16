@@ -8,20 +8,14 @@ La caja guarda todo en una base **PostgreSQL** en Supabase: el PC y los celulare
 2. Menú izquierdo **SQL Editor → New query**.
 3. Pega todo el contenido de [`esquema.sql`](esquema.sql) y pulsa **Run**. Debe decir *Success*. (Se puede volver a ejecutar sin borrar datos.)
 
-## 2. Crear la cuenta de la caja
+## 2. Conectar cada equipo (obligatorio)
 
-Las tablas solo dejan entrar a esta cuenta; con la llave pública sola no se ve nada.
+La caja ya no guarda nada por su cuenta en el navegador: al abrirla pide conectarse a la base de datos.
 
-1. **Authentication → Users → Add user → Create new user**.
-2. Escribe un correo (por ejemplo `caja@buencafe.co`, no tiene que existir) y una contraseña fuerte. Marca **Auto Confirm User**. Crear.
-3. **Authentication → Sign In / Providers** (o *Providers → Email*): apaga **Allow new users to sign up** y guarda. Así nadie más puede crear cuentas.
-
-## 3. Conectar la caja
-
-1. En **Project Settings → API Keys** copia la llave **anon / publishable** (es pública, no la *service_role* / *secret*).
-2. Abre la caja → botón **☁️ Conectar con la base de datos** (abajo a la izquierda).
-3. Project URL (ya viene puesta), la llave del paso 1, el correo y la contraseña del paso 2 → **Conectar**. Las ventas que ya tenías en ese equipo se suben.
-4. En **Ajustes** copia el **link para conectar otro equipo** y ábrelo en cada celular; solo pedirá la contraseña.
+1. Abre la caja (https://henrricson2.github.io/Buen_cafe/ o el .bat).
+2. **La primera vez**: escribe un correo **real** y una contraseña (mínimo 6) y pulsa **Crear la cuenta de la caja**. Si Supabase envía un correo de confirmación, ábrelo y confirma. Solo se puede crear esta única cuenta.
+3. En cada equipo (PC, celulares): escribe ese correo y contraseña y pulsa **Conectar**. Se hace una sola vez por equipo.
+4. Después aparece el ingreso normal de la caja. El primer empleado registrado en la base queda como **Administrador**; los demás quedan pendientes hasta que él los apruebe.
 
 ## Cómo funciona
 

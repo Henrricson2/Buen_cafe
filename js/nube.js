@@ -20,7 +20,11 @@
   const TABLAS = ["negocio", ...COLECCIONES]; // tabla = colección (mismos nombres)
   const CON_ORDEN = ["categorias", "productos"];
   const leerJSON = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
-  const conf = () => leerJSON(K_CONF);
+  // Base de datos de La Casa del Buen Café (la llave publicable es pública por diseño;
+  // sin la cuenta de la caja no deja leer ni escribir nada).
+  const DEFECTO = { url: "https://tgacolcrzuacjlsqjrhr.supabase.co", llave: "sb_publishable_lQiMElB_SeBtvZ31aD0Hjg_J7o_XaZH" };
+  const conf = () => ({ ...DEFECTO, ...(leerJSON(K_CONF) || {}) });
+  const K_RESPALDO = "buencafe_caja_local_antes_de_conectar";
   const b64 = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const deB64 = (t) => JSON.parse(decodeURIComponent(escape(atob(t.replace(/-/g, "+").replace(/_/g, "/")))));
   // link de conexión: ...#nube=<base64 de {"url","llave","correo"}> (no lleva la contraseña)
@@ -45,19 +49,9 @@
   function fusionar(base, local, remoto) {
     if (!remoto) return copia(local);
     const r = copia(remoto);
-    if (!base) {
-      // Equipo que se conecta por primera vez: manda el OneDrive (menú, precios, ajustes),
-      // pero se suben las ventas, turnos, cuentas y empleados que solo existían aquí.
-      ["ventas", "turnos", "cuentas", "usuarios"].forEach((c) => {
-        const ids = new Set((r[c] || []).map((x) => x.id));
-        (local[c] || []).forEach((x) => {
-          if (ids.has(x.id)) return;
-          if (c === "usuarios" && r.usuarios.some((u) => u.usuario === x.usuario)) return; // ya existe con ese usuario
-          r[c].push(copia(x));
-        });
-      });
-      return renumerar(r, new Set((local.ventas || []).map((v) => v.id)));
-    }
+    // Equipo que se conecta por primera vez a una base que ya tiene datos: la base manda
+    // (lo que había solo en este navegador queda guardado aparte, ver K_RESPALDO).
+    if (!base) return r;
     COLECCIONES.forEach((c) => {
       const B = new Map((base[c] || []).map((x) => [x.id, x]));
       const L = new Map((local[c] || []).map((x) => [x.id, x]));
@@ -180,7 +174,7 @@
     fusionar, confDeLink,
     estado: "apagado", error: null, ultimo: null, alCambiar: null,
     _app: null, _base: null, _timer: null, _corriendo: false, _otraVez: false, _bucle: false,
-    configurada() { return !!conf(); },
+    configurada() { return true; },
     conSesion() { return !!leerJSON(K_TOKEN); },
     correo() { const c = conf(); return (c && c.correo) || ""; },
     link() { const c = conf(); return c ? linkDeConf(c) : ""; },
@@ -212,7 +206,7 @@
     },
     // texto: link de conexión o dirección del proyecto (https://xxxx.supabase.co)
     async conectar({ texto, llave, correo, clave }) {
-      let c = confDeLink(texto);
+      let c = texto ? confDeLink(texto) : conf();
       if (!c) {
         const url = String(texto || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
         if (!/^https:\/\/[a-z0-9-]+\.supabase\.(co|in)$/i.test(url) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) throw new Error("Pega el link de conexión o la Project URL de Supabase (https://….supabase.co).");
@@ -228,6 +222,19 @@
       this._poner("conectando");
       this._arrancarBucle();
       await this.sincronizar();
+    },
+    // Crea la cuenta de la caja (la base solo permite crear la primera)
+    async crearCuenta({ correo, clave }) {
+      const c = conf();
+      const r = await pedir(c.url + "/auth/v1/signup", { method: "POST", headers: { apikey: c.llave, "Content-Type": "application/json" }, body: JSON.stringify({ email: String(correo).trim(), password: clave }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const m = j.msg || j.error_description || j.message || "";
+        throw new Error(/already|registered|exists/i.test(m) ? "Esa cuenta ya existe: usa Conectar con su contraseña." : /signup|disabled|not allowed|database error/i.test(m) ? "La cuenta de la caja ya fue creada. Usa Conectar con el correo y la contraseña de esa cuenta." : m || "No se pudo crear la cuenta");
+      }
+      if (!j.access_token) return { confirmar: true }; // Supabase pide confirmar el correo
+      await this.conectar({ correo, clave });
+      return { confirmar: false };
     },
     desconectar() { localStorage.removeItem(K_TOKEN); this._poner("desconectado"); },
     programar() {
@@ -257,6 +264,7 @@
           const remotoReal = hayAlgo ? remoto : null;
           // 2. unir con lo de este equipo
           const local = copia(this._app.obtener());
+          if (!base && remotoReal && (local.ventas || []).length) { try { localStorage.setItem(K_RESPALDO, JSON.stringify(local)); } catch (e) { } }
           const unido = fusionar(base && base.datos, local, remotoReal);
           // 3. subir solo lo que cambió
           const ref = remotoReal || vacio();

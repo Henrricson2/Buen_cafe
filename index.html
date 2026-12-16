@@ -50,6 +50,19 @@
         <button class="btn grande" type="submit">Crear cuenta 🦋</button>
         <p class="cambiar">¿Ya tienes cuenta? <button type="button" class="link" data-ir="login">Inicia sesión</button></p>
       </form>
+
+      <!-- conexión obligatoria con la base de datos (Supabase) -->
+      <div id="nube-cargando" class="oculto" style="text-align:center;padding:18px 0">☁️ Cargando datos de la base…</div>
+      <form id="form-nube" class="oculto" autocomplete="off">
+        <div class="aviso" id="nube-aviso">Este equipo aún no está conectado a la base de datos de la cafetería. Entra con la <b>cuenta de la caja</b> (la misma en todos los equipos).</div>
+        <label for="nube-correo">Correo de la cuenta de la caja</label>
+        <input id="nube-correo" type="email" required placeholder="ej: caja@tucorreo.com">
+        <label for="nube-clave">Contraseña</label>
+        <input id="nube-clave" type="password" required minlength="6" placeholder="mínimo 6 caracteres">
+        <div id="nube-error" class="error oculto"></div>
+        <button class="btn grande" type="submit" id="nube-entrar">Conectar ☁️</button>
+        <p class="cambiar">¿Primera vez? <button type="button" class="link" id="nube-crear">Crear la cuenta de la caja</button></p>
+      </form>
     </div>
   </section>
 
