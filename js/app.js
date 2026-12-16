@@ -123,6 +123,17 @@
   function mostrarAcceso(cual) {
     $("#pantalla-acceso").classList.remove("oculto");
     $("#app").classList.add("oculto");
+    // sin conexión a la base de datos no se entra (todo vive en la base, no en el navegador)
+    if (window.CajaNube && !CajaNube.conSesion()) cual = "nube";
+    $("#nube-cargando").classList.toggle("oculto", cual !== "cargando");
+    $("#form-nube").classList.toggle("oculto", cual !== "nube");
+    if (cual === "nube" || cual === "cargando") {
+      $("#form-login").classList.add("oculto"); $("#form-registro").classList.add("oculto");
+      $("#acceso-titulo").textContent = cual === "nube" ? "Conectar con la base de datos" : "Caja registradora";
+      $("#acceso-sub").textContent = cual === "nube" ? "Una sola vez en cada equipo (PC o celular)" : "Un momento…";
+      if (cual === "nube") { $("#nube-correo").value = CajaNube.correo() || $("#nube-correo").value; setTimeout(() => $(CajaNube.correo() ? "#nube-clave" : "#nube-correo").focus(), 30); }
+      return;
+    }
     const primero = db.usuarios.length === 0;
     if (primero) cual = "registro";
     $("#form-login").classList.toggle("oculto", cual !== "login");
@@ -138,6 +149,35 @@
   $$("[data-ir]").forEach((b) => b.addEventListener("click", () => mostrarAcceso(b.dataset.ir)));
 
   function errorEn(id, msg) { const e = $(id); e.textContent = msg; e.classList.remove("oculto"); }
+
+  // ---- formulario de conexión con la base de datos
+  async function accionNube(crear) {
+    const correo = $("#nube-correo").value.trim(), clave = $("#nube-clave").value;
+    $("#nube-error").classList.add("oculto");
+    if (!/^\S+@\S+\.\S+$/.test(correo)) return errorEn("#nube-error", "Escribe el correo de la cuenta de la caja.");
+    if (clave.length < 6) return errorEn("#nube-error", "La contraseña debe tener mínimo 6 caracteres.");
+    const b = $("#nube-entrar"); b.disabled = true; b.textContent = crear ? "Creando cuenta…" : "Conectando…";
+    try {
+      if (crear) {
+        const r = await CajaNube.crearCuenta({ correo, clave });
+        if (r.confirmar) { alerta("Revisa tu correo 📧", `Supabase envió un correo a <b>${esc(correo)}</b> para confirmar la cuenta. Ábrelo, confirma y luego vuelve aquí y pulsa <b>Conectar</b>.`); return; }
+      } else await CajaNube.conectar({ correo, clave });
+      $("#nube-clave").value = "";
+      toast("☁️ Conectado con la base de datos");
+      entrarTrasConectar();
+    } catch (er) { errorEn("#nube-error", er.message || String(er)); }
+    finally { b.disabled = false; b.textContent = "Conectar ☁️"; }
+  }
+  $("#form-nube").addEventListener("submit", (e) => { e.preventDefault(); accionNube(false); });
+  $("#nube-crear").addEventListener("click", () => {
+    if (!$("#nube-correo").value.trim() || $("#nube-clave").value.length < 6) return errorEn("#nube-error", "Escribe el correo y una contraseña (mínimo 6 caracteres) para la nueva cuenta de la caja y vuelve a pulsar Crear.");
+    confirmar("Crear la cuenta de la caja", `Se creará la cuenta <b>${esc($("#nube-correo").value.trim())}</b>. Es la que usarán todos los equipos de la cafetería para conectarse; guarda bien la contraseña.`, "Crear cuenta", () => accionNube(true));
+  });
+  function entrarTrasConectar() {
+    let id = null; try { id = sessionStorage.getItem(CLAVE_SESION); } catch (e) { }
+    const u = id && db.usuarios.find((x) => x.id === id && x.estado === "activo");
+    if (u) iniciarSesion(u); else mostrarAcceso("login");
+  }
 
   $("#form-login").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -856,13 +896,17 @@
       ch.onclick = () => { if (!NUBE.configurada() || !NUBE.conSesion()) modalConectarNube(); else NUBE.sincronizar(); };
       document.body.appendChild(ch);
     }
-    const des = !NUBE.configurada() || !NUBE.conSesion();
+    const des = !NUBE.conSesion();
+    ch.classList.toggle("oculto", des);
     ch.classList.toggle("verde", des); ch.classList.toggle("suave", !des);
     ch.textContent = des ? "☁️ Conectar con la base de datos" : "☁️ " + (TXT_NUBE[NUBE.estado] || NUBE.estado);
     ch.title = NUBE.error || "";
   }
   if (NUBE) {
-    NUBE.alCambiar = () => { pintarChipNube(); if (vista === "ajustes" && yo) pintarNubeAjustes(); };
+    NUBE.alCambiar = () => {
+      pintarChipNube(); if (vista === "ajustes" && yo) pintarNubeAjustes();
+      if (!NUBE.conSesion() && !$("#form-nube").offsetParent) { yo = null; mostrarAcceso("nube"); if (NUBE.error) errorEn("#nube-error", NUBE.error); }
+    };
   }
   function reemplazarDesdeNube(nuevo) {
     db = nuevo;
@@ -873,7 +917,7 @@
       if (!u) { yo = null; mostrarAcceso("login"); return; }
       yo = u;
       if (!$("#modal-raiz").innerHTML && !document.activeElement.matches("input, textarea, select")) irA(vista);
-    } else if (!$("#pantalla-acceso").classList.contains("oculto")) mostrarAcceso("login");
+    } else if (!$("#pantalla-acceso").classList.contains("oculto") && $("#nube-cargando").classList.contains("oculto") && $("#form-nube").classList.contains("oculto")) mostrarAcceso("login");
   }
 
   // ---- base de datos que se actualiza sola (Chrome/Edge en el computador)
@@ -951,7 +995,14 @@
   cargar();
   let idSesion = null;
   try { idSesion = sessionStorage.getItem(CLAVE_SESION); } catch (e) { }
-  const u = idSesion && db.usuarios.find((x) => x.id === idSesion && x.estado === "activo");
-  if (u) iniciarSesion(u); else mostrarAcceso("login");
-  if (NUBE) NUBE.iniciar({ obtener: () => db, reemplazar: reemplazarDesdeNube });
+  if (NUBE) {
+    // primero se traen los datos de la base; sin conexión se pide conectar
+    mostrarAcceso(NUBE.conSesion() ? "cargando" : "nube");
+    NUBE.iniciar({ obtener: () => db, reemplazar: reemplazarDesdeNube }).finally(() => {
+      if (!NUBE.conSesion()) mostrarAcceso("nube"); else if (!yo) entrarTrasConectar();
+    });
+  } else {
+    const u = idSesion && db.usuarios.find((x) => x.id === idSesion && x.estado === "activo");
+    if (u) iniciarSesion(u); else mostrarAcceso("login");
+  }
 })();
