@@ -810,10 +810,10 @@
   function modalConectarNube() {
     const conLink = NUBE.configurada();
     modal(`<h2>☁️ Conectar con la base de datos</h2>
-      <p>${conLink ? "Este equipo ya tiene los datos del proyecto. Solo escribe la contraseña de la cuenta de la caja." : "Pega el <b>link para conectar</b> (sale en Ajustes de un equipo ya conectado). La primera vez pega la <b>Project URL</b> de Supabase y la <b>llave pública</b>."}</p>
+      <p>${conLink ? "Este equipo ya tiene los datos del proyecto. Solo escribe la contraseña de la cuenta de la caja." : "Pega el <b>link para conectar</b> (sale en Ajustes de un equipo ya conectado). La primera vez deja la dirección y la llave que ya vienen puestas y escribe el correo y la contraseña de la cuenta de la caja."}</p>
       <form id="f-nube">
       ${conLink ? "" : `<label>Link de conexión o Project URL</label><input id="nube-url" required value="https://tgacolcrzuacjlsqjrhr.supabase.co">
-      <label>Llave pública (anon / publishable) · solo si pegaste la Project URL</label><input id="nube-llave" autocomplete="off">`}
+      <label>Llave pública (anon / publishable) · solo si pegaste la Project URL</label><input id="nube-llave" autocomplete="off" value="sb_publishable_lQiMElB_SeBtvZ31aD0Hjg_J7o_XaZH">`}
       <label>Correo de la cuenta de la caja</label><input id="nube-correo" type="email" value="${esc(NUBE.correo())}" required>
       <label>Contraseña</label><input id="nube-clave" type="password" required>
       <div class="error oculto" id="nube-error"></div>
