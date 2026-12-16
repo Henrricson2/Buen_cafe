@@ -313,3 +313,83 @@ revoke execute on function public.caja_tocar(), public.caja_negocio_llenar(), pu
   from public, anon, authenticated;
 revoke execute on function public.caja_fecha_local(text) from public, anon;
 grant execute on function public.caja_fecha_local(text) to authenticated;
+
+-- ============================================================ cuentas por persona
+-- Cada persona entra con su propio correo y contraseña (Supabase Auth).
+-- La primera persona que se registra queda como Administrador; las demás quedan
+-- pendientes hasta que un administrador las apruebe. Solo los usuarios activos
+-- ven y guardan datos de la caja.
+create schema if not exists caja_privado;
+revoke all on schema caja_privado from public, anon;
+grant usage on schema caja_privado to authenticated;
+
+drop trigger if exists caja_solo_una_cuenta on auth.users;  -- ya no hay una sola cuenta de la caja
+
+create or replace function caja_privado.es_activo() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.usuarios u
+                 where u.id = (select auth.uid())::text and u.estado = 'activo' and not u.borrado)
+$$;
+create or replace function caja_privado.es_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.usuarios u
+                 where u.id = (select auth.uid())::text and u.estado = 'activo' and u.rol = 'admin' and not u.borrado)
+$$;
+revoke execute on function caja_privado.es_activo(), caja_privado.es_admin() from public, anon;
+grant execute on function caja_privado.es_activo(), caja_privado.es_admin() to authenticated;
+
+-- Registra en la caja a la persona que tiene la sesión (o devuelve su registro si ya existe)
+create or replace function public.caja_registrar(p_nombre text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_uid text := (select auth.uid())::text;
+  v_correo text := lower(coalesce((select auth.jwt()) ->> 'email', ''));
+  v_datos jsonb;
+  v_hay_admin boolean;
+begin
+  if v_uid is null then raise exception 'Sin sesión'; end if;
+  select u.datos into v_datos from public.usuarios u where u.id = v_uid and not u.borrado;
+  if found then return v_datos; end if;
+  perform pg_advisory_xact_lock(424242);
+  select exists (select 1 from public.usuarios u where not u.borrado and u.rol = 'admin' and u.estado = 'activo') into v_hay_admin;
+  v_datos := jsonb_build_object(
+    'id', v_uid,
+    'nombre', coalesce(nullif(trim(p_nombre), ''), nullif(trim((select auth.jwt()) -> 'user_metadata' ->> 'nombre'), ''), split_part(v_correo, '@', 1)),
+    'usuario', v_correo,
+    'rol', case when v_hay_admin then 'empleado' else 'admin' end,
+    'estado', case when v_hay_admin then 'pendiente' else 'activo' end,
+    'creado', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'));
+  insert into public.usuarios (id, datos) values (v_uid, v_datos);
+  return v_datos;
+end $$;
+revoke execute on function public.caja_registrar(text) from public, anon;
+grant execute on function public.caja_registrar(text) to authenticated;
+
+-- ¿Ya hay administrador? (la pantalla de registro avisa a la primera persona; solo dice sí o no)
+create or replace function public.caja_hay_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.usuarios u where not u.borrado and u.rol = 'admin' and u.estado = 'activo')
+$$;
+revoke execute on function public.caja_hay_admin() from public;
+grant execute on function public.caja_hay_admin() to anon, authenticated;
+
+-- Permisos: datos de la caja solo para usuarios activos; empleados solo los cambia un administrador
+do $$
+declare t text;
+begin
+  foreach t in array array['negocio','categorias','productos','turnos','ventas','cuentas'] loop
+    execute format('drop policy if exists caja_todo on public.%I', t);
+    execute format('create policy caja_todo on public.%I for all to authenticated using (caja_privado.es_activo()) with check (caja_privado.es_activo())', t);
+  end loop;
+end $$;
+drop policy if exists caja_todo on public.venta_items;
+create policy caja_todo on public.venta_items for select to authenticated using (caja_privado.es_activo());
+drop policy if exists caja_todo on public.usuarios;
+drop policy if exists caja_ver on public.usuarios;
+drop policy if exists caja_admin_crea on public.usuarios;
+drop policy if exists caja_admin_cambia on public.usuarios;
+create policy caja_ver on public.usuarios for select to authenticated
+  using (id = (select auth.uid())::text or caja_privado.es_activo());
+create policy caja_admin_crea on public.usuarios for insert to authenticated with check (caja_privado.es_admin());
+create policy caja_admin_cambia on public.usuarios for update to authenticated
+  using (caja_privado.es_admin()) with check (caja_privado.es_admin());
