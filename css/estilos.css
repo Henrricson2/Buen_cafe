@@ -325,3 +325,8 @@ tr.anulada td { text-decoration: line-through; color: #a99; }
   #cuentas-movil:empty { display: none !important; }
   .ticket #cuentas-abiertas { display: none; }
 }
+
+/* indicador de OneDrive: en el celular va encima de las pestañas */
+@media (max-width: 760px) {
+  #app:not(.oculto) ~ #chip-nube { bottom: calc(66px + env(safe-area-inset-bottom)) !important; }
+}

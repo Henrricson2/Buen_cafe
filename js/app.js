@@ -79,7 +79,7 @@
     if (!db || !db.usuarios) { db = dbNueva(); guardar(); }
   }
   function guardar() {
-    try { localStorage.setItem(CLAVE_DB, JSON.stringify(db)); }
+    try { localStorage.setItem(CLAVE_DB, JSON.stringify(db)); if (window.BaseDatosCaja) BaseDatosCaja.auto.programar(); if (window.CajaNube) CajaNube.programar(); }
     catch (e) { alerta("No se pudo guardar", "El navegador no permitió guardar los datos. Haz un respaldo desde Ajustes."); }
   }
 
@@ -186,12 +186,12 @@
     $("#yo-rol").textContent = u.rol === "admin" ? "Administrador" : "Empleado";
     $("#yo-avatar").textContent = iniciales(u.nombre);
     pedido = nuevoPedido(); catActiva = "todas";
-    pintarPestanas(); irA("vender");
+    pintarPestanas(); irA("vender"); pintarAvisoAuto();
     if (!turnoAbierto()) setTimeout(() => modalAbrirTurno(), 250);
     else toast("¡Hola de nuevo, " + u.nombre.split(" ")[0] + "!");
   }
   $("#btn-salir").addEventListener("click", () => {
-    const salir = () => { yo = null; try { sessionStorage.removeItem(CLAVE_SESION); } catch (e) { } mostrarAcceso("login"); };
+    const salir = () => { yo = null; try { sessionStorage.removeItem(CLAVE_SESION); } catch (e) { } mostrarAcceso("login"); pintarAvisoAuto(); };
     if (pedido.items.length) confirmar("¿Salir?", "Tienes un pedido sin cobrar. Si sales se perderá (puedes usar <b>Guardar cuenta</b> antes).", "Salir de todos modos", salir);
     else salir();
   });
@@ -781,6 +781,14 @@
           <p>Todos los datos (ventas, empleados, menú) se guardan <b>en este computador, dentro del navegador</b>. Descarga un respaldo cada día y guárdalo en tu carpeta de OneDrive para no perder nada.</p>
           <p><button class="btn verde" id="aj-exp">⬇ Descargar respaldo</button></p>
           <p><button class="btn suave" id="aj-imp">⬆ Restaurar desde respaldo</button></p>
+          <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
+          <h3>☁️ Base de datos compartida (PostgreSQL)</h3>
+          <div id="aj-nube"></div>
+          <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
+          <h3>Base de datos automática (.db)</h3>
+          <div id="aj-auto"></div>
+          <p><button class="btn suave" id="aj-db">🗄️ Descargar base de datos (.db)</button></p>
+          <p style="font-size:.85rem;color:var(--cafe-suave)">La base de datos SQLite sirve para hacer consultas e informes (por ejemplo con <b>DB Browser for SQLite</b>). Para restaurar la caja usa el respaldo .json.</p>
           <p style="font-size:.9rem;color:var(--cafe-suave)">Ventas registradas: ${db.ventas.length} · Empleados: ${db.usuarios.length} · Productos: ${db.productos.length}</p>
           <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
           <h3>Zona de cuidado</h3>
@@ -790,9 +798,135 @@
     $$("[data-n]").forEach((i) => i.addEventListener("change", () => { n[i.dataset.n] = i.value.trim(); guardar(); toast("✔ Guardado"); }));
     $("#aj-exp").onclick = exportarJSON;
     $("#aj-imp").onclick = () => $("#archivo-importar").click();
+    $("#aj-db").onclick = exportarBaseDatos;
+    pintarAutoDB(); pintarNubeAjustes();
     $("#aj-menu").onclick = () => confirmar("Restaurar menú", "Se reemplazarán todos los productos y precios por los del menú original. Las ventas no se tocan.", "Restaurar", () => {
       const nueva = dbNueva(); db.productos = nueva.productos; db.categorias = nueva.categorias; guardar(); toast("Menú restaurado");
     });
+  }
+  // ---- base de datos compartida PostgreSQL / Supabase (todos los equipos)
+  const NUBE = window.CajaNube;
+  const TXT_NUBE = { conectando: "Conectando…", sincronizando: "Guardando…", ok: "Base de datos al día", error: "Error con la base de datos", sin_internet: "Sin internet (se guarda al volver)", desconectado: "Sin conectar" };
+  function modalConectarNube() {
+    const conLink = NUBE.configurada();
+    modal(`<h2>☁️ Conectar con la base de datos</h2>
+      <p>${conLink ? "Este equipo ya tiene los datos del proyecto. Solo escribe la contraseña de la cuenta de la caja." : "Pega el <b>link para conectar</b> (sale en Ajustes de un equipo ya conectado). La primera vez deja la dirección y la llave que ya vienen puestas y escribe el correo y la contraseña de la cuenta de la caja."}</p>
+      <form id="f-nube">
+      ${conLink ? "" : `<label>Link de conexión o Project URL</label><input id="nube-url" required value="https://tgacolcrzuacjlsqjrhr.supabase.co">
+      <label>Llave pública (anon / publishable) · solo si pegaste la Project URL</label><input id="nube-llave" autocomplete="off" value="sb_publishable_lQiMElB_SeBtvZ31aD0Hjg_J7o_XaZH">`}
+      <label>Correo de la cuenta de la caja</label><input id="nube-correo" type="email" value="${esc(NUBE.correo())}" required>
+      <label>Contraseña</label><input id="nube-clave" type="password" required>
+      <div class="error oculto" id="nube-error"></div>
+      <div class="pie"><button type="button" class="btn linea" data-no>Cancelar</button><button class="btn verde" id="nube-ok">Conectar</button></div></form>`, (m) => {
+      m.querySelector("[data-no]").onclick = cerrarModal;
+      $("#f-nube", m).onsubmit = async (e) => {
+        e.preventDefault();
+        const b = $("#nube-ok", m); b.disabled = true; b.textContent = "Conectando…";
+        try {
+          await NUBE.conectar({ texto: conLink ? NUBE.link() : $("#nube-url", m).value, llave: conLink ? "" : $("#nube-llave", m).value, correo: $("#nube-correo", m).value, clave: $("#nube-clave", m).value });
+          cerrarModal(); toast("☁️ Conectado con la base de datos");
+        } catch (er) { errorEn("#nube-error", er.message || String(er)); b.disabled = false; b.textContent = "Conectar"; }
+      };
+    });
+  }
+  function pintarNubeAjustes() {
+    const caja = $("#aj-nube"); if (!caja || !NUBE) return;
+    if (!NUBE.configurada() || !NUBE.conSesion()) {
+      caja.innerHTML = `<p style="font-size:.9rem">Conecta la caja a tu base de datos PostgreSQL (Supabase) para que el PC y los celulares compartan las mismas ventas, turnos, empleados y menú.</p>
+        ${NUBE.error ? `<p style="color:#b00;font-size:.9rem">${esc(NUBE.error)}</p>` : ""}
+        <p><button class="btn verde" id="aj-nube-con">☁️ Conectar con la base de datos</button></p>`;
+      $("#aj-nube-con").onclick = modalConectarNube;
+      return;
+    }
+    caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos conectados comparten los mismos datos. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
+      <label>Link para conectar otro equipo (ábrelo en el celular o en otro PC; pedirá la contraseña de la cuenta de la caja)</label>
+      <div style="display:flex;gap:6px"><input id="aj-nube-link" readonly value="${esc(NUBE.link())}"><button class="btn suave peq" id="aj-nube-copiar">Copiar</button></div>
+      <p><button class="btn suave peq" id="aj-nube-ya">Sincronizar ahora</button> <button class="btn linea peq" id="aj-nube-off">Cerrar sesión en este equipo</button></p>`;
+    $("#aj-nube-copiar").onclick = () => { const i = $("#aj-nube-link"); i.select(); (navigator.clipboard ? navigator.clipboard.writeText(i.value) : Promise.reject()).then(() => toast("Link copiado"), () => { document.execCommand("copy"); toast("Link copiado"); }); };
+    $("#aj-nube-ya").onclick = () => NUBE.sincronizar();
+    $("#aj-nube-off").onclick = () => confirmar("Cerrar sesión", "Este equipo dejará de compartir datos hasta que vuelvas a escribir la contraseña. Los datos de la base no se borran.", "Cerrar sesión", () => NUBE.desconectar());
+  }
+  // indicador flotante (también en la pantalla de ingreso, para conectar un equipo nuevo)
+  function pintarChipNube() {
+    let ch = $("#chip-nube");
+    if (!NUBE) return;
+    if (!ch) {
+      ch = document.createElement("button"); ch.id = "chip-nube"; ch.className = "btn peq";
+      ch.style.cssText = "position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:60;box-shadow:0 3px 12px rgba(0,0,0,.18);font-size:.8rem";
+      ch.onclick = () => { if (!NUBE.configurada() || !NUBE.conSesion()) modalConectarNube(); else NUBE.sincronizar(); };
+      document.body.appendChild(ch);
+    }
+    const des = !NUBE.configurada() || !NUBE.conSesion();
+    ch.classList.toggle("verde", des); ch.classList.toggle("suave", !des);
+    ch.textContent = des ? "☁️ Conectar con la base de datos" : "☁️ " + (TXT_NUBE[NUBE.estado] || NUBE.estado);
+    ch.title = NUBE.error || "";
+  }
+  if (NUBE) {
+    NUBE.alCambiar = () => { pintarChipNube(); if (vista === "ajustes" && yo) pintarNubeAjustes(); };
+  }
+  function reemplazarDesdeNube(nuevo) {
+    db = nuevo;
+    try { localStorage.setItem(CLAVE_DB, JSON.stringify(db)); } catch (e) { }
+    if (window.BaseDatosCaja) BaseDatosCaja.auto.programar();
+    if (yo) {
+      const u = db.usuarios.find((x) => x.id === yo.id && x.estado === "activo");
+      if (!u) { yo = null; mostrarAcceso("login"); return; }
+      yo = u;
+      if (!$("#modal-raiz").innerHTML && !document.activeElement.matches("input, textarea, select")) irA(vista);
+    } else if (!$("#pantalla-acceso").classList.contains("oculto")) mostrarAcceso("login");
+  }
+
+  // ---- base de datos que se actualiza sola (Chrome/Edge en el computador)
+  const AUTO = window.BaseDatosCaja && BaseDatosCaja.auto;
+  function pintarAutoDB() {
+    const caja = $("#aj-auto"); if (!caja || !AUTO) return;
+    if (!AUTO.soportado()) {
+      caja.innerHTML = `<p style="font-size:.9rem">Para que la base de datos se guarde sola en tu carpeta de OneDrive abre la caja en el <b>computador</b> con <b>Chrome</b> o <b>Edge</b>. En este navegador o en el celular usa el botón de descarga.</p>`;
+      return;
+    }
+    if (!AUTO.handle) {
+      caja.innerHTML = `<p style="font-size:.9rem">Elige una vez dónde guardar el archivo (por ejemplo tu carpeta <b>OneDrive › Buen_cafe</b>) y la caja lo actualizará sola después de cada venta, turno o cambio de precios. OneDrive lo sincroniza a la nube automáticamente.</p>
+        <p><button class="btn verde" id="aj-auto-elegir">📁 Elegir dónde guardar buen_cafe.db</button></p>`;
+      $("#aj-auto-elegir").onclick = () => AUTO.elegir().then(() => toast("✔ Base de datos conectada")).catch((e) => { if (e.name !== "AbortError") alerta("No se pudo conectar", esc(e.message)); });
+      return;
+    }
+    const est = { activo: '<span class="etiqueta verde">Activo</span>', guardando: '<span class="etiqueta">Guardando…</span>', sin_permiso: '<span class="etiqueta">Falta permiso</span>' }[AUTO.estado] || "";
+    caja.innerHTML = `<p style="font-size:.9rem">Archivo: <b>${esc(AUTO.handle.name)}</b> ${est}<br>
+      ${AUTO.ultimo ? "Última actualización: " + fechaHora(AUTO.ultimo) : ""}${AUTO.error ? `<br><span style="color:#b00">Error: ${esc(AUTO.error)}</span>` : ""}</p>
+      <p>${AUTO.estado === "sin_permiso" ? '<button class="btn verde peq" id="aj-auto-react">Permitir que la caja guarde el archivo</button> ' : '<button class="btn suave peq" id="aj-auto-ya">Actualizar ahora</button> '}
+      <button class="btn linea peq" id="aj-auto-off">Desconectar</button></p>`;
+    const r = $("#aj-auto-react"); if (r) r.onclick = () => AUTO.reactivar();
+    const y = $("#aj-auto-ya"); if (y) y.onclick = () => AUTO.guardarAhora();
+    $("#aj-auto-off").onclick = () => confirmar("Desconectar", "La caja dejará de actualizar el archivo. El archivo no se borra.", "Desconectar", () => AUTO.desconectar());
+  }
+  if (AUTO) {
+    AUTO.alCambiar = () => { pintarAutoDB(); pintarAvisoAuto(); };
+    AUTO.iniciar(() => db);
+  }
+  // Chrome pide confirmar el permiso al volver a abrir la caja: el primer toque lo reactiva
+  function pintarAvisoAuto() {
+    let b = $("#aviso-auto-db");
+    if (AUTO && AUTO.estado === "sin_permiso" && yo && esAdmin()) {
+      if (!b) {
+        b = document.createElement("button"); b.id = "aviso-auto-db"; b.className = "btn verde peq";
+        b.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:50;box-shadow:0 4px 14px rgba(0,0,0,.2)";
+        b.textContent = "🗄️ Reactivar guardado automático del .db"; b.onclick = () => AUTO.reactivar();
+        document.body.appendChild(b);
+      }
+    } else if (b) b.remove();
+  }
+  async function exportarBaseDatos() {
+    const btn = $("#aj-db"); if (btn) { btn.disabled = true; btn.textContent = "⏳ Preparando base de datos…"; }
+    try {
+      const bytes = await window.BaseDatosCaja.exportarSQLite(db);
+      const f = new Date();
+      descargar(`buen_cafe_${diaLocal(f)}_${pad(f.getHours())}${pad(f.getMinutes())}.db`, bytes, "application/vnd.sqlite3");
+      toast("Base de datos descargada");
+    } catch (e) {
+      alerta("No se pudo crear la base de datos", esc(e.message || e));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🗄️ Descargar base de datos (.db)"; }
+    }
   }
   function exportarJSON() {
     const f = new Date();
@@ -819,4 +953,5 @@
   try { idSesion = sessionStorage.getItem(CLAVE_SESION); } catch (e) { }
   const u = idSesion && db.usuarios.find((x) => x.id === idSesion && x.estado === "activo");
   if (u) iniciarSesion(u); else mostrarAcceso("login");
+  if (NUBE) NUBE.iniciar({ obtener: () => db, reemplazar: reemplazarDesdeNube });
 })();
