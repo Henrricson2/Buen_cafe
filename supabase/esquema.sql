@@ -294,3 +294,22 @@ grant select on public.v_ventas, public.v_detalle_ventas, public.v_resumen_diari
 revoke all on public.v_ventas, public.v_detalle_ventas, public.v_resumen_diario, public.v_ventas_por_mes, public.v_ventas_por_empleado,
   public.v_ventas_por_hora, public.v_ventas_por_dia_semana, public.v_productos_mas_vendidos, public.v_ventas_por_categoria,
   public.v_cuadre_turnos, public.v_ventas_anuladas, public.v_menu, public.v_empleados from anon;
+
+-- ============================================================ endurecer funciones (advisors de Supabase)
+-- search_path fijo y nadie puede llamar las funciones de los disparadores por la API.
+alter function public.caja_fecha_local(text) set search_path = '';
+alter function public.caja_tocar() set search_path = '';
+alter function public.caja_negocio_llenar() set search_path = '';
+alter function public.caja_categorias_llenar() set search_path = '';
+alter function public.caja_productos_llenar() set search_path = '';
+alter function public.caja_usuarios_llenar() set search_path = '';
+alter function public.caja_turnos_llenar() set search_path = '';
+alter function public.caja_ventas_llenar() set search_path = '';
+alter function public.caja_cuentas_llenar() set search_path = '';
+alter function public.caja_ventas_items() set search_path = '';
+revoke execute on function public.caja_tocar(), public.caja_negocio_llenar(), public.caja_categorias_llenar(),
+  public.caja_productos_llenar(), public.caja_usuarios_llenar(), public.caja_turnos_llenar(),
+  public.caja_ventas_llenar(), public.caja_cuentas_llenar(), public.caja_ventas_items()
+  from public, anon, authenticated;
+revoke execute on function public.caja_fecha_local(text) from public, anon;
+grant execute on function public.caja_fecha_local(text) to authenticated;
