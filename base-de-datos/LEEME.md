@@ -2,18 +2,14 @@
 
 La caja sigue guardando todo en el navegador (así funciona sin internet). Cuando quieras **hacer consultas e informes**, tienes dos opciones:
 
-## Base compartida en OneDrive (todos los equipos)
+## Base compartida en Google Sheets (todos los equipos)
 
-La caja puede usar **un solo archivo `buen_cafe.db` en tu OneDrive** para el PC y los celulares:
+El PC y los celulares pueden usar **una sola base de datos en una hoja de Google Sheets**. Instrucciones para crearla en [`google-sheets/LEEME.md`](../google-sheets/LEEME.md).
 
-- Ábrela desde **https://henrricson2.github.io/Buen_cafe/** (no desde el .bat, porque Microsoft solo permite iniciar sesión desde una dirección web).
-- Pulsa el botón **☁️ Conectar con OneDrive** (abajo a la izquierda) e inicia sesión con la cuenta Microsoft dueña del archivo. Se hace una vez por equipo.
-- Cada venta o cambio se sube en ~2 segundos y los demás equipos lo reciben en máximo 15 segundos.
+- Cada venta o cambio se guarda en la hoja en ~2 segundos y los demás equipos lo reciben en máximo 15 segundos.
 - Si dos equipos guardan al mismo tiempo, la caja une los cambios de ambos; si dos facturas salen con el mismo número sin internet, la segunda toma el siguiente número.
 - Sin internet se sigue vendiendo; las ventas suben solas al volver la conexión.
-- El archivo de OneDrive incluye la tabla `caja_datos` con los datos completos de la caja (también las contraseñas cifradas de los empleados) para que los otros equipos puedan cargarlos. Comparte ese archivo solo con quien deba administrar la caja.
-
-Requiere el *Application (client) ID* de Microsoft configurado en `js/nube.js`.
+- La hoja trae pestañas listas para consultar o hacer tablas dinámicas: **Ventas**, **Detalle**, **Turnos**, **Menú** y **Empleados**.
 
 ## Opción A · Archivo .db automático en una carpeta (un solo computador)
 

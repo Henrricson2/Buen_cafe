@@ -1,31 +1,37 @@
 /* =====================================================================
-   Una sola base de datos para todos los equipos: el archivo buen_cafe.db
-   en el OneDrive del negocio.
-   - Cada equipo inicia sesión una vez con la cuenta Microsoft dueña del archivo.
-   - Después de cada cambio la caja baja el archivo, une sus cambios con los
-     de los demás equipos y lo vuelve a subir (si dos equipos suben al mismo
-     tiempo, OneDrive rechaza al segundo y este vuelve a unir: no se pierde nada).
-   - Cada 15 segundos revisa si otro equipo cambió el archivo.
+   Una sola base de datos para todos los equipos: una hoja de Google Sheets
+   con un pequeño script (google-sheets/Codigo.gs) publicado como aplicación web.
+   - Después de cada cambio la caja trae lo último de la hoja, une sus cambios
+     con los de los demás equipos y lo vuelve a guardar (si dos equipos guardan
+     al mismo tiempo, el script rechaza al segundo y este vuelve a unir: no se
+     pierde nada).
+   - Cada 15 segundos revisa si otro equipo cambió algo.
    - Cada equipo guarda una copia de trabajo para poder vender sin internet.
    ===================================================================== */
 (function (raiz) {
   "use strict";
 
   // ---------------------------------------------------------------- configuración
-  const CONFIG = {
-    // "Application (client) ID" del registro en portal.azure.com (App registrations)
-    clientId: "",
-    // Link compartido del archivo buen_cafe.db en OneDrive
-    archivo: "https://1drv.ms/u/c/6726efa783f2e799/IQCZeYsRZlyCTISXRBqR90_FAb3zTnXnbiTkb-jARIDXzJ4?e=TkMWlO",
-    autoridad: "https://login.microsoftonline.com/consumers/oauth2/v2.0",
-    permisos: "offline_access Files.ReadWrite.All",
-    cadaSegundos: 15
-  };
-  // (se puede poner en un equipo sin publicar una versión nueva: localStorage "buencafe_nube_clientid")
-  try { CONFIG.clientId = localStorage.getItem("buencafe_nube_clientid") || CONFIG.clientId; } catch (e) { }
-  const GRAPH = "https://graph.microsoft.com/v1.0";
-  const K_TOKEN = "buencafe_nube_token", K_PKCE = "buencafe_nube_pkce", K_ITEM = "buencafe_nube_item";
+  // La dirección del script de Google y la clave se guardan en cada equipo (no en el código,
+  // porque el repositorio es público). Se ponen con el botón "Conectar" o abriendo el
+  // "link para conectar otro equipo" que muestra Ajustes.
+  const K_CONF = "buencafe_nube";
+  const CADA_SEGUNDOS = 15;
   const COLECCIONES = ["categorias", "productos", "usuarios", "ventas", "cuentas", "turnos"];
+  const leerJSON = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+  function conf() { return leerJSON(K_CONF); }
+  // link de conexión: ...#nube=<base64 de {"url":..,"clave":..}>
+  function confDeLink(texto) {
+    texto = String(texto || "").trim();
+    const m = texto.match(/#nube=([A-Za-z0-9_\-=]+)/);
+    if (m) { try { const c = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))))); if (c.url && c.clave) return c; } catch (e) { } }
+    return null;
+  }
+  function linkDeConf(c) {
+    const b = btoa(unescape(encodeURIComponent(JSON.stringify({ url: c.url, clave: c.clave })))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const pagina = location.protocol.startsWith("http") ? location.origin + location.pathname : "https://henrricson2.github.io/Buen_cafe/";
+    return pagina + "#nube=" + b;
+  }
 
   const copia = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
   const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -84,73 +90,19 @@
     return r;
   }
 
-  // ================================================================ inicio de sesión Microsoft (PKCE, sin librerías)
-  const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const azar = (n) => b64url(crypto.getRandomValues(new Uint8Array(n)));
-  const redireccion = () => location.origin + location.pathname.replace(/index\.html$/, "");
-  const leerJSON = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
-
-  async function iniciarSesion() {
-    const verificador = azar(48), estado = azar(16);
-    const reto = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verificador)));
-    sessionStorage.setItem(K_PKCE, JSON.stringify({ verificador, estado }));
-    const q = new URLSearchParams({
-      client_id: CONFIG.clientId, response_type: "code", redirect_uri: redireccion(), response_mode: "query",
-      scope: CONFIG.permisos, state: estado, code_challenge: reto, code_challenge_method: "S256", prompt: "select_account"
-    });
-    location.assign(CONFIG.autoridad + "/authorize?" + q);
+  // ================================================================ Google Apps Script
+  class ErrorNube extends Error { constructor(msg, tipo) { super(msg); this.tipo = tipo; } }
+  async function llamar(c, accion, extra) {
+    let r;
+    try {
+      r = extra
+        ? await fetch(c.url, { method: "POST", body: JSON.stringify({ accion, clave: c.clave, ...extra }) }) // text/plain: sin preflight
+        : await fetch(c.url + (c.url.includes("?") ? "&" : "?") + new URLSearchParams({ accion, clave: c.clave, t: Date.now() }));
+    } catch (e) { throw new ErrorNube("No hay conexión con Google", "red"); }
+    let j; try { j = await r.json(); } catch (e) { throw new ErrorNube("La dirección del script no responde bien (¿está publicado como aplicación web para cualquier usuario?)", "config"); }
+    if (j.error) throw new ErrorNube(j.error, j.error === "Clave incorrecta" ? "config" : "servidor");
+    return j;
   }
-  async function pedirToken(cuerpo) {
-    const r = await fetch(CONFIG.autoridad + "/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: CONFIG.clientId, scope: CONFIG.permisos, ...cuerpo }) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error_description || j.error || "No se pudo iniciar sesión");
-    const t = { acceso: j.access_token, renovar: j.refresh_token, vence: Date.now() + (j.expires_in - 120) * 1000 };
-    localStorage.setItem(K_TOKEN, JSON.stringify(t));
-    return t;
-  }
-  // Al volver de la página de Microsoft con ?code=...
-  async function completarRegreso() {
-    const p = new URLSearchParams(location.search);
-    if (!p.has("code") && !p.has("error")) return;
-    const pk = JSON.parse(sessionStorage.getItem(K_PKCE) || "null");
-    history.replaceState(null, "", redireccion());
-    sessionStorage.removeItem(K_PKCE);
-    if (p.has("error")) throw new Error(p.get("error_description") || p.get("error"));
-    if (!pk || pk.estado !== p.get("state")) throw new Error("La respuesta de Microsoft no coincide. Intenta de nuevo.");
-    await pedirToken({ grant_type: "authorization_code", code: p.get("code"), redirect_uri: redireccion(), code_verifier: pk.verificador });
-  }
-  async function token() {
-    const t = leerJSON(K_TOKEN);
-    if (!t) return null;
-    if (t.vence > Date.now()) return t.acceso;
-    if (!t.renovar) return null;
-    try { return (await pedirToken({ grant_type: "refresh_token", refresh_token: t.renovar })).acceso; }
-    catch (e) { localStorage.removeItem(K_TOKEN); return null; }
-  }
-
-  // ================================================================ OneDrive (Microsoft Graph)
-  class ErrorNube extends Error { constructor(msg, status) { super(msg); this.status = status; } }
-  async function graph(ruta, opciones = {}) {
-    const tk = await token();
-    if (!tk) throw new ErrorNube("Sin sesión", 401);
-    const r = await fetch(ruta.startsWith("http") ? ruta : GRAPH + ruta, { ...opciones, headers: { Authorization: "Bearer " + tk, ...(opciones.headers || {}) } });
-    if (r.status === 401) localStorage.removeItem(K_TOKEN);
-    if (!r.ok) {
-      let m = r.status + ""; try { const j = await r.json(); m = (j.error && j.error.message) || m; } catch (e) { }
-      throw new ErrorNube(m, r.status);
-    }
-    return r;
-  }
-  async function ubicarArchivo() {
-    let it = leerJSON(K_ITEM);
-    if (it && it.link === CONFIG.archivo) return it;
-    const id = "u!" + btoa(unescape(encodeURIComponent(CONFIG.archivo))).replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
-    const j = await (await graph(`/shares/${id}/driveItem?$select=id,name,parentReference`)).json();
-    it = { link: CONFIG.archivo, drive: j.parentReference.driveId, item: j.id, nombre: j.name };
-    localStorage.setItem(K_ITEM, JSON.stringify(it));
-    return it;
-  }
-  const rutaItem = (it) => `/drives/${it.drive}/items/${it.item}`;
 
   // ================================================================ copia base (IndexedDB, para no llenar el navegador)
   function idb(modo, fn) {
@@ -165,70 +117,81 @@
     });
   }
   const leerBase = () => idb("readonly", (st) => st.get("base")).catch(() => null);
-  const guardarBase = (b) => idb("readwrite", (st) => st.put(b, "base"));
+  const guardarBase = (b) => idb("readwrite", (st) => (b ? st.put(b, "base") : st.delete("base")));
 
   // ================================================================ sincronización
   const nube = {
-    CONFIG, fusionar,
+    fusionar, confDeLink,
     estado: "apagado", error: null, ultimo: null, alCambiar: null,
-    _app: null, _base: null, _timer: null, _corriendo: false, _otraVez: false,
-    configurada() { return !!(CONFIG.clientId && CONFIG.archivo); },
-    disponible() { return location.protocol.startsWith("http"); },
-    conectada() { return !!leerJSON(K_TOKEN); },
+    _app: null, _base: null, _timer: null, _corriendo: false, _otraVez: false, _bucle: false,
+    configurada() { return !!conf(); },
+    disponible() { return true; },
+    link() { const c = conf(); return c ? linkDeConf(c) : ""; },
     _poner(e, err) { this.estado = e; this.error = err || null; if (this.alCambiar) this.alCambiar(this); },
+    _id() { const c = conf(); return c ? c.url + "|" + c.clave : ""; },
 
     // app: { obtener(): datos actuales, reemplazar(nuevos): pone los datos unidos en la caja }
     async iniciar(app) {
       this._app = app;
-      if (!this.configurada() || !this.disponible()) return this._poner("apagado");
-      try { await completarRegreso(); } catch (e) { this._poner("error", e.message); }
+      const deLink = confDeLink(location.hash);
+      if (deLink) { localStorage.setItem(K_CONF, JSON.stringify(deLink)); history.replaceState(null, "", location.pathname + location.search); }
+      if (!this.configurada()) return this._poner("desconectado");
       const b = await leerBase();
-      this._base = b && b.link === CONFIG.archivo ? b : null;
-      if (!this.conectada()) return this._poner("desconectado", this.error);
+      this._base = b && b.id === this._id() ? b : null;
       this._poner("conectando");
+      this._arrancarBucle();
       await this.sincronizar();
-      setInterval(() => { if (document.visibilityState === "visible") this.sincronizar(); }, CONFIG.cadaSegundos * 1000);
+    },
+    _arrancarBucle() {
+      if (this._bucle) return; this._bucle = true;
+      setInterval(() => { if (document.visibilityState === "visible") this.sincronizar(); }, CADA_SEGUNDOS * 1000);
       document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") this.sincronizar(); });
       addEventListener("online", () => this.sincronizar());
     },
-    conectar() { return iniciarSesion(); },
-    desconectar() { localStorage.removeItem(K_TOKEN); this._poner("desconectado"); },
+    // texto: el link de conexión, o la dirección del script (y la clave aparte)
+    async conectar(texto, clave) {
+      let c = confDeLink(texto);
+      if (!c) {
+        const url = String(texto || "").trim();
+        if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) throw new Error("Pega el link de conexión o la dirección del script (empieza por https://script.google.com/).");
+        if (!clave) throw new Error("Escribe la clave del script.");
+        c = { url, clave: String(clave).trim() };
+      }
+      await llamar(c, "version"); // comprueba que responde y que la clave es correcta
+      localStorage.setItem(K_CONF, JSON.stringify(c));
+      this._base = null; await guardarBase(null);
+      this._poner("conectando");
+      this._arrancarBucle();
+      await this.sincronizar();
+    },
+    desconectar() { localStorage.removeItem(K_CONF); this._base = null; guardarBase(null); this._poner("desconectado"); },
     programar() {
-      if (this.estado === "apagado" || this.estado === "desconectado") return;
+      if (!this.configurada()) return;
       clearTimeout(this._timer); this._timer = setTimeout(() => this.sincronizar(), 1500);
     },
 
     async sincronizar() {
-      if (!this._app || this.estado === "apagado") return;
+      const c = conf();
+      if (!this._app || !c) return;
       if (this._corriendo) { this._otraVez = true; return; }
       this._corriendo = true;
       try {
-        for (let intento = 0; intento < 4; intento++) {
-          const it = await ubicarArchivo();
-          const meta = await (await graph(rutaItem(it) + "?$select=eTag,size")).json();
+        for (let intento = 0; intento < 5; intento++) {
+          const { version } = await llamar(c, "version");
           const local = copia(this._app.obtener());
           const base = this._base;
           let remoto;
-          if (base && base.etag === meta.eTag) remoto = base.datos;
-          else {
-            this._poner("sincronizando");
-            const bytes = new Uint8Array(await (await graph(rutaItem(it) + "/content")).arrayBuffer());
-            remoto = await BaseDatosCaja.leerModeloDe(bytes);
-          }
+          if (base && base.version === version) remoto = base.datos;
+          else { this._poner("sincronizando"); remoto = (await llamar(c, "leer")).datos || null; }
           const unido = fusionar(base && base.datos, local, remoto);
-          let etag = meta.eTag;
+          let nueva = version;
           if (!igual(unido, remoto)) {
             this._poner("sincronizando");
-            const bytes = await BaseDatosCaja.exportarSQLite(unido, { conModelo: true });
-            try {
-              const j = await (await graph(rutaItem(it) + "/content", { method: "PUT", headers: { "If-Match": meta.eTag, "Content-Type": "application/octet-stream" }, body: bytes })).json();
-              etag = j.eTag;
-            } catch (e) {
-              if (e.status === 412 || e.status === 409) continue; // otro equipo subió primero: volver a unir
-              throw e;
-            }
+            const j = await llamar(c, "guardar", { version, datos: unido });
+            if (j.conflicto) continue; // otro equipo guardó primero: volver a unir
+            nueva = j.version;
           }
-          this._base = { link: CONFIG.archivo, etag, datos: unido };
+          this._base = { id: this._id(), version: nueva, datos: unido };
           await guardarBase(this._base);
           // si mientras tanto se hizo otra venta aquí, se conserva encima de lo unido
           const ahora = this._app.obtener();
@@ -238,10 +201,9 @@
           this.ultimo = new Date();
           return this._poner("ok");
         }
-        throw new Error("Muchos equipos guardando a la vez; se reintentará.");
+        throw new ErrorNube("Muchos equipos guardando a la vez; se reintentará.", "servidor");
       } catch (e) {
-        if (e.status === 401) return this._poner("desconectado", "La sesión de Microsoft venció. Vuelve a conectar.");
-        this._poner(navigator.onLine === false ? "sin_internet" : "error", e.message);
+        this._poner(e.tipo === "red" || navigator.onLine === false ? "sin_internet" : "error", e.message);
       } finally {
         this._corriendo = false;
         if (this._otraVez) { this._otraVez = false; this.programar(); }
