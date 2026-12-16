@@ -1,7 +1,9 @@
 /* =====================================================================
    Una sola base de datos PostgreSQL (Supabase) para todos los equipos.
-   - Cada equipo entra una vez con la cuenta de la caja (correo y contraseña
-     creados en Supabase → Authentication). Las tablas solo aceptan esa cuenta.
+   - Cada persona entra con su propio correo y contraseña (Supabase Auth).
+     La primera persona registrada es Administrador; las demás esperan a que
+     un administrador las apruebe. La base solo deja ver y guardar datos a
+     usuarios activos (ver "cuentas por persona" en supabase/esquema.sql).
    - Después de cada cambio la caja trae lo nuevo de la base, une sus cambios
      con los de los demás equipos y sube solo los registros que cambiaron.
    - Cada 10 segundos revisa si otro equipo guardó algo.
@@ -51,7 +53,11 @@
     const r = copia(remoto);
     // Equipo que se conecta por primera vez a una base que ya tiene datos: la base manda
     // (lo que había solo en este navegador queda guardado aparte, ver K_RESPALDO).
-    if (!base) return r;
+    if (!base) {
+      ["categorias", "productos"].forEach((c) => { if (!(r[c] || []).length && (local[c] || []).length) r[c] = copia(local[c]); });
+      if (!r.negocio || !Object.keys(r.negocio).length) r.negocio = copia(local.negocio || {});
+      return r;
+    }
     COLECCIONES.forEach((c) => {
       const B = new Map((base[c] || []).map((x) => [x.id, x]));
       const L = new Map((local[c] || []).map((x) => [x.id, x]));
@@ -99,10 +105,11 @@
     const r = await pedir(c.url + "/auth/v1/token?grant_type=" + tipo, { method: "POST", headers: { apikey: c.llave, "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new ErrorNube(j.error_description || j.msg || j.message || "No se pudo entrar a la base de datos", r.status >= 500 ? "servidor" : "sesion", r.status);
-    const t = { acceso: j.access_token, renovar: j.refresh_token, vence: Date.now() + (j.expires_in - 60) * 1000 };
+    const t = { acceso: j.access_token, renovar: j.refresh_token, vence: Date.now() + (j.expires_in - 60) * 1000, uid: (j.user && j.user.id) || sub(j.access_token) };
     localStorage.setItem(K_TOKEN, JSON.stringify(t));
     return t.acceso;
   }
+  function sub(jwt) { try { return deB64(String(jwt).split(".")[1]).sub || null; } catch (e) { return null; } }
   async function token(c, forzar) {
     const t = leerJSON(K_TOKEN);
     if (!t) throw new ErrorNube("Falta iniciar sesión en este equipo", "sesion");
@@ -118,7 +125,7 @@
       const j = await r.json().catch(() => ({}));
       throw new ErrorNube(j.message || "Error " + r.status, r.status === 409 ? "conflicto" : "servidor", r.status);
     }
-    return r.status === 204 || opciones.method === "POST" ? null : r.json();
+    return r.status === 204 || (opciones.method === "POST" && !opciones.conRespuesta) ? null : r.json();
   }
   // trae los registros cambiados desde `desde` (ISO), de 1000 en 1000
   async function traer(c, tabla, desde) {
@@ -173,7 +180,7 @@
   const nube = {
     fusionar, confDeLink,
     estado: "apagado", error: null, ultimo: null, alCambiar: null,
-    _app: null, _base: null, _timer: null, _corriendo: false, _otraVez: false, _bucle: false,
+    _app: null, _base: null, _listo: false, _timer: null, _corriendo: false, _otraVez: false, _bucle: false,
     configurada() { return true; },
     conSesion() { return !!leerJSON(K_TOKEN); },
     correo() { const c = conf(); return (c && c.correo) || ""; },
@@ -191,12 +198,9 @@
         localStorage.setItem(K_CONF, JSON.stringify(deLink));
         history.replaceState(null, "", location.pathname + location.search);
       }
-      if (!this.configurada() || !this.conSesion()) return this._poner("desconectado");
       const b = await leerBase();
       this._base = b && b.id === this._id() ? b : null;
-      this._poner("conectando");
-      this._arrancarBucle();
-      await this.sincronizar();
+      this._poner(this.conSesion() ? "conectando" : "desconectado");
     },
     _arrancarBucle() {
       if (this._bucle) return; this._bucle = true;
@@ -204,47 +208,67 @@
       document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") this.sincronizar(); });
       addEventListener("online", () => this.sincronizar());
     },
-    // texto: link de conexión o dirección del proyecto (https://xxxx.supabase.co)
-    async conectar({ texto, llave, correo, clave }) {
-      let c = texto ? confDeLink(texto) : conf();
-      if (!c) {
-        const url = String(texto || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
-        if (!/^https:\/\/[a-z0-9-]+\.supabase\.(co|in)$/i.test(url) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) throw new Error("Pega el link de conexión o la Project URL de Supabase (https://….supabase.co).");
-        if (!llave) throw new Error("Pega la llave pública (anon / publishable key).");
-        c = { url, llave: String(llave).trim() };
+    uid() { const t = leerJSON(K_TOKEN); return (t && (t.uid || sub(t.acceso))) || null; },
+    // ¿ya hay un administrador? (sirve para avisar en el registro; no exige sesión)
+    async hayAdmin() {
+      const c = conf();
+      try {
+        const r = await fetch(c.url + "/rest/v1/rpc/caja_hay_admin", { method: "POST", headers: { apikey: c.llave, "Content-Type": "application/json" }, body: "{}" });
+        return r.ok ? !!(await r.json()) : true;
+      } catch (e) { return true; }
+    },
+    // Inicia sesión con el correo y la contraseña de la persona
+    async entrar({ correo, clave }) {
+      const c = conf();
+      correo = String(correo || "").trim().toLowerCase();
+      try { await entrar(c, { email: correo, password: clave }, "password"); }
+      catch (e) {
+        if (e.tipo !== "sesion") throw e;
+        throw new Error(/confirm/i.test(e.message) ? "Aún no confirmas tu correo: abre el mensaje que te llegó y pulsa el enlace. Luego vuelve a entrar." : "Correo o contraseña incorrectos.");
       }
-      c.correo = String(correo || c.correo || "").trim();
-      if (!c.correo || !clave) throw new Error("Escribe el correo y la contraseña de la cuenta de la caja.");
-      await entrar(c, { email: c.correo, password: clave }, "password");
-      const antes = conf();
-      localStorage.setItem(K_CONF, JSON.stringify(c));
-      if (!antes || antes.url !== c.url) { this._base = null; await guardarBase(null); }
+      localStorage.setItem(K_CONF, JSON.stringify({ ...(leerJSON(K_CONF) || {}), correo }));
+    },
+    // Crea la cuenta de una persona nueva. Devuelve { confirmar: true } si Supabase pide confirmar el correo.
+    async crearCuenta({ nombre, correo, clave }) {
+      const c = conf();
+      correo = String(correo || "").trim().toLowerCase();
+      const r = await pedir(c.url + "/auth/v1/signup", { method: "POST", headers: { apikey: c.llave, "Content-Type": "application/json" }, body: JSON.stringify({ email: correo, password: clave, data: { nombre } }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const m = j.msg || j.error_description || j.message || "";
+        throw new Error(/already|registered|exists/i.test(m) ? "Ya hay una cuenta con ese correo: usa Entrar." : /rate limit/i.test(m) ? "Se enviaron muchos correos de confirmación. Espera un rato e inténtalo de nuevo." : /password/i.test(m) ? "La contraseña es muy débil: usa mínimo 6 caracteres." : /signup|disabled|not allowed/i.test(m) ? "El registro de cuentas está apagado en Supabase." : m || "No se pudo crear la cuenta");
+      }
+      if (!j.access_token) {
+        // con "Confirm email" apagado algunas versiones no devuelven sesión: se intenta entrar directo
+        try { await this.entrar({ correo, clave }); } catch (e) { return { confirmar: true }; }
+      } else {
+        const t = { acceso: j.access_token, renovar: j.refresh_token, vence: Date.now() + (j.expires_in - 60) * 1000, uid: (j.user && j.user.id) || sub(j.access_token) };
+        localStorage.setItem(K_TOKEN, JSON.stringify(t));
+        localStorage.setItem(K_CONF, JSON.stringify({ ...(leerJSON(K_CONF) || {}), correo }));
+      }
+      return { confirmar: false };
+    },
+    // Registro de la persona en la caja (la base decide: primera = admin, demás = pendiente)
+    async registro(nombre) {
+      return rest(conf(), "rpc/caja_registrar", { method: "POST", conRespuesta: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ p_nombre: nombre || "" }) });
+    },
+    // Solo usuarios activos sincronizan (los pendientes no ven nada en la base).
+    async activar() {
+      this._listo = true;
+      if (this._base && this._base.uid !== this.uid()) this._base = null; // otra persona en este equipo: traer todo
       this._poner("conectando");
       this._arrancarBucle();
       await this.sincronizar();
     },
-    // Crea la cuenta de la caja (la base solo permite crear la primera)
-    async crearCuenta({ correo, clave }) {
-      const c = conf();
-      const r = await pedir(c.url + "/auth/v1/signup", { method: "POST", headers: { apikey: c.llave, "Content-Type": "application/json" }, body: JSON.stringify({ email: String(correo).trim(), password: clave }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) {
-        const m = j.msg || j.error_description || j.message || "";
-        throw new Error(/already|registered|exists/i.test(m) ? "Esa cuenta ya existe: usa Conectar con su contraseña." : /signup|disabled|not allowed|database error/i.test(m) ? "La cuenta de la caja ya fue creada. Usa Conectar con el correo y la contraseña de esa cuenta." : m || "No se pudo crear la cuenta");
-      }
-      if (!j.access_token) return { confirmar: true }; // Supabase pide confirmar el correo
-      await this.conectar({ correo, clave });
-      return { confirmar: false };
-    },
-    desconectar() { localStorage.removeItem(K_TOKEN); this._poner("desconectado"); },
+    desconectar() { this._listo = false; localStorage.removeItem(K_TOKEN); this._poner("desconectado"); },
     programar() {
-      if (!this.configurada() || !this.conSesion()) return;
+      if (!this._listo || !this.conSesion()) return;
       clearTimeout(this._timer); this._timer = setTimeout(() => this.sincronizar(), 1500);
     },
 
     async sincronizar() {
       const c = conf();
-      if (!this._app || !c || !this.conSesion()) return;
+      if (!this._app || !c || !this._listo || !this.conSesion()) return;
       if (this._corriendo) { this._otraVez = true; return; }
       this._corriendo = true;
       try {
@@ -287,7 +311,7 @@
             catch (e) { if (e.tipo === "conflicto") { conflicto = true; break; } throw e; }
           }
           if (conflicto) continue; // otra caja usó el mismo número de factura: traer, renumerar y reintentar
-          this._base = { id: this._id(), cursor, orden, datos: unido };
+          this._base = { id: this._id(), uid: this.uid(), cursor, orden, datos: unido };
           await guardarBase(this._base);
           // si mientras tanto se hizo otra venta aquí, se conserva encima de lo unido
           const ahora = this._app.obtener();
