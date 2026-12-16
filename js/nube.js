@@ -1,40 +1,43 @@
 /* =====================================================================
-   Una sola base de datos para todos los equipos: una hoja de Google Sheets
-   con un pequeño script (google-sheets/Codigo.gs) publicado como aplicación web.
-   - Después de cada cambio la caja trae lo último de la hoja, une sus cambios
-     con los de los demás equipos y lo vuelve a guardar (si dos equipos guardan
-     al mismo tiempo, el script rechaza al segundo y este vuelve a unir: no se
-     pierde nada).
-   - Cada 15 segundos revisa si otro equipo cambió algo.
+   Una sola base de datos PostgreSQL (Supabase) para todos los equipos.
+   - Cada equipo entra una vez con la cuenta de la caja (correo y contraseña
+     creados en Supabase → Authentication). Las tablas solo aceptan esa cuenta.
+   - Después de cada cambio la caja trae lo nuevo de la base, une sus cambios
+     con los de los demás equipos y sube solo los registros que cambiaron.
+   - Cada 10 segundos revisa si otro equipo guardó algo.
    - Cada equipo guarda una copia de trabajo para poder vender sin internet.
+   Esquema de la base: supabase/esquema.sql
    ===================================================================== */
 (function (raiz) {
   "use strict";
 
   // ---------------------------------------------------------------- configuración
-  // La dirección del script de Google y la clave se guardan en cada equipo (no en el código,
-  // porque el repositorio es público). Se ponen con el botón "Conectar" o abriendo el
-  // "link para conectar otro equipo" que muestra Ajustes.
-  const K_CONF = "buencafe_nube";
-  const CADA_SEGUNDOS = 15;
+  // La dirección del proyecto, la llave pública y el correo se guardan en cada equipo
+  // (el repositorio es público). Se ponen con "Conectar" o con el link de Ajustes.
+  const K_CONF = "buencafe_nube", K_TOKEN = "buencafe_nube_token";
+  const CADA_SEGUNDOS = 10;
   const COLECCIONES = ["categorias", "productos", "usuarios", "ventas", "cuentas", "turnos"];
+  const TABLAS = ["negocio", ...COLECCIONES]; // tabla = colección (mismos nombres)
+  const CON_ORDEN = ["categorias", "productos"];
   const leerJSON = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
-  function conf() { return leerJSON(K_CONF); }
-  // link de conexión: ...#nube=<base64 de {"url":..,"clave":..}>
+  const conf = () => leerJSON(K_CONF);
+  const b64 = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const deB64 = (t) => JSON.parse(decodeURIComponent(escape(atob(t.replace(/-/g, "+").replace(/_/g, "/")))));
+  // link de conexión: ...#nube=<base64 de {"url","llave","correo"}> (no lleva la contraseña)
   function confDeLink(texto) {
-    texto = String(texto || "").trim();
-    const m = texto.match(/#nube=([A-Za-z0-9_\-=]+)/);
-    if (m) { try { const c = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))))); if (c.url && c.clave) return c; } catch (e) { } }
+    const m = String(texto || "").match(/#nube=([A-Za-z0-9_\-]+)/);
+    if (m) { try { const c = deB64(m[1]); if (c.url && c.llave) return c; } catch (e) { } }
     return null;
   }
   function linkDeConf(c) {
-    const b = btoa(unescape(encodeURIComponent(JSON.stringify({ url: c.url, clave: c.clave })))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     const pagina = location.protocol.startsWith("http") ? location.origin + location.pathname : "https://henrricson2.github.io/Buen_cafe/";
-    return pagina + "#nube=" + b;
+    return pagina + "#nube=" + b64({ url: c.url, llave: c.llave, correo: c.correo });
   }
 
   const copia = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
-  const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // compara sin importar el orden de las llaves (PostgreSQL jsonb las reordena)
+  const canon = (x) => JSON.stringify(x, (k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).sort().reduce((o, kk) => { o[kk] = v[kk]; return o; }, {}) : v));
+  const igual = (a, b) => canon(a) === canon(b);
 
   // ================================================================ unir cambios (3 vías)
   // base: lo último que este equipo sincronizó · local: lo que tiene ahora · remoto: lo que hay en OneDrive.
@@ -90,24 +93,75 @@
     return r;
   }
 
-  // ================================================================ Google Apps Script
-  class ErrorNube extends Error { constructor(msg, tipo) { super(msg); this.tipo = tipo; } }
-  async function llamar(c, accion, extra) {
+
+  // ================================================================ Supabase (Auth + REST)
+  class ErrorNube extends Error { constructor(msg, tipo, status) { super(msg); this.tipo = tipo; this.status = status; } }
+  async function pedir(url, opciones) {
     let r;
-    try {
-      r = extra
-        ? await fetch(c.url, { method: "POST", body: JSON.stringify({ accion, clave: c.clave, ...extra }) }) // text/plain: sin preflight
-        : await fetch(c.url + (c.url.includes("?") ? "&" : "?") + new URLSearchParams({ accion, clave: c.clave, t: Date.now() }));
-    } catch (e) { throw new ErrorNube("No hay conexión con Google", "red"); }
-    let j; try { j = await r.json(); } catch (e) { throw new ErrorNube("La dirección del script no responde bien (¿está publicado como aplicación web para cualquier usuario?)", "config"); }
-    if (j.error) throw new ErrorNube(j.error, j.error === "Clave incorrecta" ? "config" : "servidor");
-    return j;
+    try { r = await fetch(url, opciones); } catch (e) { throw new ErrorNube("No hay conexión con la base de datos", "red"); }
+    return r;
+  }
+  async function entrar(c, cuerpo, tipo) {
+    const r = await pedir(c.url + "/auth/v1/token?grant_type=" + tipo, { method: "POST", headers: { apikey: c.llave, "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new ErrorNube(j.error_description || j.msg || j.message || "No se pudo entrar a la base de datos", r.status >= 500 ? "servidor" : "sesion", r.status);
+    const t = { acceso: j.access_token, renovar: j.refresh_token, vence: Date.now() + (j.expires_in - 60) * 1000 };
+    localStorage.setItem(K_TOKEN, JSON.stringify(t));
+    return t.acceso;
+  }
+  async function token(c, forzar) {
+    const t = leerJSON(K_TOKEN);
+    if (!t) throw new ErrorNube("Falta iniciar sesión en este equipo", "sesion");
+    if (!forzar && t.vence > Date.now()) return t.acceso;
+    try { return await entrar(c, { refresh_token: t.renovar }, "refresh_token"); }
+    catch (e) { if (e.tipo === "sesion") localStorage.removeItem(K_TOKEN); throw e; }
+  }
+  async function rest(c, ruta, opciones = {}, otraVez) {
+    const tk = await token(c);
+    const r = await pedir(c.url + "/rest/v1/" + ruta, { ...opciones, headers: { apikey: c.llave, Authorization: "Bearer " + tk, ...(opciones.headers || {}) } });
+    if (r.status === 401 && !otraVez) { await token(c, true); return rest(c, ruta, opciones, true); }
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new ErrorNube(j.message || "Error " + r.status, r.status === 409 ? "conflicto" : "servidor", r.status);
+    }
+    return r.status === 204 || opciones.method === "POST" ? null : r.json();
+  }
+  // trae los registros cambiados desde `desde` (ISO), de 1000 en 1000
+  async function traer(c, tabla, desde) {
+    const filas = [];
+    for (let off = 0; ; off += 1000) {
+      const q = `${tabla}?select=id,datos,borrado,actualizado&order=actualizado.asc,id.asc&limit=1000&offset=${off}` + (desde ? "&actualizado=gte." + encodeURIComponent(desde) : "");
+      const p = await rest(c, q);
+      filas.push(...p);
+      if (p.length < 1000) return filas;
+    }
+  }
+  async function subir(c, tabla, filas) {
+    for (let i = 0; i < filas.length; i += 400)
+      await rest(c, tabla + "?on_conflict=id", { method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(filas.slice(i, i + 400)) });
+  }
+
+  // aplica filas traídas de la base sobre una copia de los datos
+  function vacio() { return { version: 1, negocio: {}, categorias: [], productos: [], usuarios: [], ventas: [], cuentas: [], turnos: [], consecutivo: 0 }; }
+  function aplicar(modelo, orden, tabla, filas) {
+    if (tabla === "negocio") { filas.forEach((f) => { if (!f.borrado) modelo.negocio = f.datos; }); return; }
+    const lista = modelo[tabla]; const idx = new Map(lista.map((x, i) => [x.id, i]));
+    const borrar = new Set();
+    filas.forEach((f) => {
+      const d = { ...f.datos };
+      if (CON_ORDEN.includes(tabla)) { orden[tabla][f.id] = d._orden ?? 1e9; delete d._orden; }
+      if (f.borrado) { borrar.add(f.id); return; }
+      borrar.delete(f.id);
+      if (idx.has(f.id)) lista[idx.get(f.id)] = d; else { idx.set(f.id, lista.length); lista.push(d); }
+    });
+    modelo[tabla] = lista.filter((x) => !borrar.has(x.id));
+    if (CON_ORDEN.includes(tabla)) modelo[tabla].sort((a, b) => (orden[tabla][a.id] ?? 1e9) - (orden[tabla][b.id] ?? 1e9));
   }
 
   // ================================================================ copia base (IndexedDB, para no llenar el navegador)
   function idb(modo, fn) {
     return new Promise((ok, mal) => {
-      const r = indexedDB.open("buencafe_nube", 1);
+      const r = indexedDB.open("buencafe_nube_pg", 1);
       r.onupgradeneeded = () => r.result.createObjectStore("kv");
       r.onerror = () => mal(r.error);
       r.onsuccess = () => {
@@ -119,23 +173,31 @@
   const leerBase = () => idb("readonly", (st) => st.get("base")).catch(() => null);
   const guardarBase = (b) => idb("readwrite", (st) => (b ? st.put(b, "base") : st.delete("base")));
 
+
   // ================================================================ sincronización
+  const restarSegundos = (iso, s) => new Date(new Date(iso).getTime() - s * 1000).toISOString();
   const nube = {
     fusionar, confDeLink,
     estado: "apagado", error: null, ultimo: null, alCambiar: null,
     _app: null, _base: null, _timer: null, _corriendo: false, _otraVez: false, _bucle: false,
     configurada() { return !!conf(); },
-    disponible() { return true; },
+    conSesion() { return !!leerJSON(K_TOKEN); },
+    correo() { const c = conf(); return (c && c.correo) || ""; },
     link() { const c = conf(); return c ? linkDeConf(c) : ""; },
     _poner(e, err) { this.estado = e; this.error = err || null; if (this.alCambiar) this.alCambiar(this); },
-    _id() { const c = conf(); return c ? c.url + "|" + c.clave : ""; },
+    _id() { const c = conf(); return c ? c.url : ""; },
 
     // app: { obtener(): datos actuales, reemplazar(nuevos): pone los datos unidos en la caja }
     async iniciar(app) {
       this._app = app;
       const deLink = confDeLink(location.hash);
-      if (deLink) { localStorage.setItem(K_CONF, JSON.stringify(deLink)); history.replaceState(null, "", location.pathname + location.search); }
-      if (!this.configurada()) return this._poner("desconectado");
+      if (deLink) {
+        const antes = conf();
+        if (!antes || antes.url !== deLink.url) localStorage.removeItem(K_TOKEN);
+        localStorage.setItem(K_CONF, JSON.stringify(deLink));
+        history.replaceState(null, "", location.pathname + location.search);
+      }
+      if (!this.configurada() || !this.conSesion()) return this._poner("desconectado");
       const b = await leerBase();
       this._base = b && b.id === this._id() ? b : null;
       this._poner("conectando");
@@ -148,50 +210,76 @@
       document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") this.sincronizar(); });
       addEventListener("online", () => this.sincronizar());
     },
-    // texto: el link de conexión, o la dirección del script (y la clave aparte)
-    async conectar(texto, clave) {
+    // texto: link de conexión o dirección del proyecto (https://xxxx.supabase.co)
+    async conectar({ texto, llave, correo, clave }) {
       let c = confDeLink(texto);
       if (!c) {
-        const url = String(texto || "").trim();
-        if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) throw new Error("Pega el link de conexión o la dirección del script (empieza por https://script.google.com/).");
-        if (!clave) throw new Error("Escribe la clave del script.");
-        c = { url, clave: String(clave).trim() };
+        const url = String(texto || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+        if (!/^https:\/\/[a-z0-9-]+\.supabase\.(co|in)$/i.test(url) && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) throw new Error("Pega el link de conexión o la Project URL de Supabase (https://….supabase.co).");
+        if (!llave) throw new Error("Pega la llave pública (anon / publishable key).");
+        c = { url, llave: String(llave).trim() };
       }
-      await llamar(c, "version"); // comprueba que responde y que la clave es correcta
+      c.correo = String(correo || c.correo || "").trim();
+      if (!c.correo || !clave) throw new Error("Escribe el correo y la contraseña de la cuenta de la caja.");
+      await entrar(c, { email: c.correo, password: clave }, "password");
+      const antes = conf();
       localStorage.setItem(K_CONF, JSON.stringify(c));
-      this._base = null; await guardarBase(null);
+      if (!antes || antes.url !== c.url) { this._base = null; await guardarBase(null); }
       this._poner("conectando");
       this._arrancarBucle();
       await this.sincronizar();
     },
-    desconectar() { localStorage.removeItem(K_CONF); this._base = null; guardarBase(null); this._poner("desconectado"); },
+    desconectar() { localStorage.removeItem(K_TOKEN); this._poner("desconectado"); },
     programar() {
-      if (!this.configurada()) return;
+      if (!this.configurada() || !this.conSesion()) return;
       clearTimeout(this._timer); this._timer = setTimeout(() => this.sincronizar(), 1500);
     },
 
     async sincronizar() {
       const c = conf();
-      if (!this._app || !c) return;
+      if (!this._app || !c || !this.conSesion()) return;
       if (this._corriendo) { this._otraVez = true; return; }
       this._corriendo = true;
       try {
         for (let intento = 0; intento < 5; intento++) {
-          const { version } = await llamar(c, "version");
-          const local = copia(this._app.obtener());
           const base = this._base;
-          let remoto;
-          if (base && base.version === version) remoto = base.datos;
-          else { this._poner("sincronizando"); remoto = (await llamar(c, "leer")).datos || null; }
-          const unido = fusionar(base && base.datos, local, remoto);
-          let nueva = version;
-          if (!igual(unido, remoto)) {
-            this._poner("sincronizando");
-            const j = await llamar(c, "guardar", { version, datos: unido });
-            if (j.conflicto) continue; // otro equipo guardó primero: volver a unir
-            nueva = j.version;
+          // 1. traer lo que cambió en la base (con 2 minutos de margen)
+          const remoto = base ? copia(base.datos) : vacio();
+          const orden = base ? copia(base.orden) : { categorias: {}, productos: {} };
+          const desde = base && base.cursor ? restarSegundos(base.cursor, 120) : null;
+          let cursor = base ? base.cursor : null, hayAlgo = !!base;
+          for (const t of TABLAS) {
+            const filas = await traer(c, t, desde);
+            if (filas.length) { hayAlgo = true; const u = filas[filas.length - 1].actualizado; if (!cursor || u > cursor) cursor = u; }
+            aplicar(remoto, orden, t, filas);
           }
-          this._base = { id: this._id(), version: nueva, datos: unido };
+          remoto.consecutivo = Math.max(0, ...remoto.ventas.map((v) => v.numero || 0));
+          const remotoReal = hayAlgo ? remoto : null;
+          // 2. unir con lo de este equipo
+          const local = copia(this._app.obtener());
+          const unido = fusionar(base && base.datos, local, remotoReal);
+          // 3. subir solo lo que cambió
+          const ref = remotoReal || vacio();
+          if (!igual(unido.negocio || {}, ref.negocio || {})) { this._poner("sincronizando"); await subir(c, "negocio", [{ id: "negocio", datos: unido.negocio || {}, borrado: false }]); }
+          let conflicto = false;
+          for (const t of COLECCIONES) {
+            const antes = new Map((ref[t] || []).map((x) => [x.id, x]));
+            const ahora = new Set();
+            const filas = [];
+            (unido[t] || []).forEach((x, i) => {
+              ahora.add(x.id);
+              if (antes.has(x.id) && igual(antes.get(x.id), x) && !(CON_ORDEN.includes(t) && orden[t][x.id] == null)) return;
+              filas.push({ id: x.id, datos: CON_ORDEN.includes(t) ? { ...x, _orden: i } : x, borrado: false });
+              if (CON_ORDEN.includes(t)) orden[t][x.id] = i;
+            });
+            antes.forEach((x, id) => { if (!ahora.has(id)) filas.push({ id, datos: x, borrado: true }); });
+            if (!filas.length) continue;
+            this._poner("sincronizando");
+            try { await subir(c, t, filas); }
+            catch (e) { if (e.tipo === "conflicto") { conflicto = true; break; } throw e; }
+          }
+          if (conflicto) continue; // otra caja usó el mismo número de factura: traer, renumerar y reintentar
+          this._base = { id: this._id(), cursor, orden, datos: unido };
           await guardarBase(this._base);
           // si mientras tanto se hizo otra venta aquí, se conserva encima de lo unido
           const ahora = this._app.obtener();
@@ -203,6 +291,7 @@
         }
         throw new ErrorNube("Muchos equipos guardando a la vez; se reintentará.", "servidor");
       } catch (e) {
+        if (e.tipo === "sesion") return this._poner("desconectado", e.message);
         this._poner(e.tipo === "red" || navigator.onLine === false ? "sin_internet" : "error", e.message);
       } finally {
         this._corriendo = false;

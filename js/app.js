@@ -782,7 +782,7 @@
           <p><button class="btn verde" id="aj-exp">⬇ Descargar respaldo</button></p>
           <p><button class="btn suave" id="aj-imp">⬆ Restaurar desde respaldo</button></p>
           <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
-          <h3>☁️ Base de datos compartida (Google Sheets)</h3>
+          <h3>☁️ Base de datos compartida (PostgreSQL)</h3>
           <div id="aj-nube"></div>
           <hr style="border:none;border-top:1px dashed var(--durazno);margin:16px 0">
           <h3>Base de datos automática (.db)</h3>
@@ -804,41 +804,47 @@
       const nueva = dbNueva(); db.productos = nueva.productos; db.categorias = nueva.categorias; guardar(); toast("Menú restaurado");
     });
   }
-  // ---- base de datos compartida en Google Sheets (todos los equipos)
+  // ---- base de datos compartida PostgreSQL / Supabase (todos los equipos)
   const NUBE = window.CajaNube;
-  const TXT_NUBE = { conectando: "Conectando…", sincronizando: "Sincronizando…", ok: "Sincronizado", error: "Error", sin_internet: "Sin internet (se guarda al volver)", desconectado: "Sin conectar" };
+  const TXT_NUBE = { conectando: "Conectando…", sincronizando: "Guardando…", ok: "Base de datos al día", error: "Error con la base de datos", sin_internet: "Sin internet (se guarda al volver)", desconectado: "Sin conectar" };
   function modalConectarNube() {
-    modal(`<h2>☁️ Conectar con Google Sheets</h2>
-      <p>Pega el <b>link para conectar</b> que aparece en Ajustes de un equipo ya conectado. La primera vez pega la <b>dirección del script</b> (Implementar → URL de la aplicación web) y escribe su clave.</p>
-      <form id="f-nube"><label>Link de conexión o dirección del script</label><input id="nube-url" required placeholder="https://script.google.com/macros/s/…/exec">
-      <label>Clave (solo si pegaste la dirección del script)</label><input id="nube-clave" autocomplete="off">
+    const conLink = NUBE.configurada();
+    modal(`<h2>☁️ Conectar con la base de datos</h2>
+      <p>${conLink ? "Este equipo ya tiene los datos del proyecto. Solo escribe la contraseña de la cuenta de la caja." : "Pega el <b>link para conectar</b> (sale en Ajustes de un equipo ya conectado). La primera vez pega la <b>Project URL</b> de Supabase y la <b>llave pública</b>."}</p>
+      <form id="f-nube">
+      ${conLink ? "" : `<label>Link de conexión o Project URL</label><input id="nube-url" required value="https://tgacolcrzuacjlsqjrhr.supabase.co">
+      <label>Llave pública (anon / publishable) · solo si pegaste la Project URL</label><input id="nube-llave" autocomplete="off">`}
+      <label>Correo de la cuenta de la caja</label><input id="nube-correo" type="email" value="${esc(NUBE.correo())}" required>
+      <label>Contraseña</label><input id="nube-clave" type="password" required>
       <div class="error oculto" id="nube-error"></div>
       <div class="pie"><button type="button" class="btn linea" data-no>Cancelar</button><button class="btn verde" id="nube-ok">Conectar</button></div></form>`, (m) => {
       m.querySelector("[data-no]").onclick = cerrarModal;
       $("#f-nube", m).onsubmit = async (e) => {
         e.preventDefault();
         const b = $("#nube-ok", m); b.disabled = true; b.textContent = "Conectando…";
-        try { await NUBE.conectar($("#nube-url", m).value, $("#nube-clave", m).value); cerrarModal(); toast("☁️ Conectado con Google Sheets"); }
-        catch (er) { errorEn("#nube-error", er.message || String(er)); b.disabled = false; b.textContent = "Conectar"; }
+        try {
+          await NUBE.conectar({ texto: conLink ? NUBE.link() : $("#nube-url", m).value, llave: conLink ? "" : $("#nube-llave", m).value, correo: $("#nube-correo", m).value, clave: $("#nube-clave", m).value });
+          cerrarModal(); toast("☁️ Conectado con la base de datos");
+        } catch (er) { errorEn("#nube-error", er.message || String(er)); b.disabled = false; b.textContent = "Conectar"; }
       };
     });
   }
   function pintarNubeAjustes() {
     const caja = $("#aj-nube"); if (!caja || !NUBE) return;
-    if (!NUBE.configurada()) {
-      caja.innerHTML = `<p style="font-size:.9rem">Conecta la caja a tu hoja de Google Sheets para que el PC y los celulares compartan las mismas ventas, turnos, empleados y menú.</p>
-        <p><button class="btn verde" id="aj-nube-con">☁️ Conectar con Google Sheets</button></p>`;
+    if (!NUBE.configurada() || !NUBE.conSesion()) {
+      caja.innerHTML = `<p style="font-size:.9rem">Conecta la caja a tu base de datos PostgreSQL (Supabase) para que el PC y los celulares compartan las mismas ventas, turnos, empleados y menú.</p>
+        ${NUBE.error ? `<p style="color:#b00;font-size:.9rem">${esc(NUBE.error)}</p>` : ""}
+        <p><button class="btn verde" id="aj-nube-con">☁️ Conectar con la base de datos</button></p>`;
       $("#aj-nube-con").onclick = modalConectarNube;
       return;
     }
     caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos conectados comparten los mismos datos. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
-      <label>Link para conectar otro equipo (ábrelo en el celular o en otro PC)</label>
+      <label>Link para conectar otro equipo (ábrelo en el celular o en otro PC; pedirá la contraseña de la cuenta de la caja)</label>
       <div style="display:flex;gap:6px"><input id="aj-nube-link" readonly value="${esc(NUBE.link())}"><button class="btn suave peq" id="aj-nube-copiar">Copiar</button></div>
-      <p style="font-size:.8rem;color:var(--cafe-suave)">Ese link lleva la clave: compártelo solo con equipos de la cafetería.</p>
-      <p><button class="btn suave peq" id="aj-nube-ya">Sincronizar ahora</button> <button class="btn linea peq" id="aj-nube-off">Desconectar este equipo</button></p>`;
+      <p><button class="btn suave peq" id="aj-nube-ya">Sincronizar ahora</button> <button class="btn linea peq" id="aj-nube-off">Cerrar sesión en este equipo</button></p>`;
     $("#aj-nube-copiar").onclick = () => { const i = $("#aj-nube-link"); i.select(); (navigator.clipboard ? navigator.clipboard.writeText(i.value) : Promise.reject()).then(() => toast("Link copiado"), () => { document.execCommand("copy"); toast("Link copiado"); }); };
     $("#aj-nube-ya").onclick = () => NUBE.sincronizar();
-    $("#aj-nube-off").onclick = () => confirmar("Desconectar", "Este equipo dejará de compartir datos hasta que lo vuelvas a conectar. Los datos de la hoja no se borran.", "Desconectar", () => NUBE.desconectar());
+    $("#aj-nube-off").onclick = () => confirmar("Cerrar sesión", "Este equipo dejará de compartir datos hasta que vuelvas a escribir la contraseña. Los datos de la base no se borran.", "Cerrar sesión", () => NUBE.desconectar());
   }
   // indicador flotante (también en la pantalla de ingreso, para conectar un equipo nuevo)
   function pintarChipNube() {
@@ -847,12 +853,12 @@
     if (!ch) {
       ch = document.createElement("button"); ch.id = "chip-nube"; ch.className = "btn peq";
       ch.style.cssText = "position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:60;box-shadow:0 3px 12px rgba(0,0,0,.18);font-size:.8rem";
-      ch.onclick = () => { if (!NUBE.configurada()) modalConectarNube(); else NUBE.sincronizar(); };
+      ch.onclick = () => { if (!NUBE.configurada() || !NUBE.conSesion()) modalConectarNube(); else NUBE.sincronizar(); };
       document.body.appendChild(ch);
     }
-    const des = !NUBE.configurada();
+    const des = !NUBE.configurada() || !NUBE.conSesion();
     ch.classList.toggle("verde", des); ch.classList.toggle("suave", !des);
-    ch.textContent = des ? "☁️ Conectar con Google Sheets" : "☁️ " + (TXT_NUBE[NUBE.estado] || NUBE.estado);
+    ch.textContent = des ? "☁️ Conectar con la base de datos" : "☁️ " + (TXT_NUBE[NUBE.estado] || NUBE.estado);
     ch.title = NUBE.error || "";
   }
   if (NUBE) {

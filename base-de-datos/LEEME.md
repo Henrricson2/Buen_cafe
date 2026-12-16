@@ -2,14 +2,9 @@
 
 La caja sigue guardando todo en el navegador (así funciona sin internet). Cuando quieras **hacer consultas e informes**, tienes dos opciones:
 
-## Base compartida en Google Sheets (todos los equipos)
+## Base compartida PostgreSQL (todos los equipos)
 
-El PC y los celulares pueden usar **una sola base de datos en una hoja de Google Sheets**. Instrucciones para crearla en [`google-sheets/LEEME.md`](../google-sheets/LEEME.md).
-
-- Cada venta o cambio se guarda en la hoja en ~2 segundos y los demás equipos lo reciben en máximo 15 segundos.
-- Si dos equipos guardan al mismo tiempo, la caja une los cambios de ambos; si dos facturas salen con el mismo número sin internet, la segunda toma el siguiente número.
-- Sin internet se sigue vendiendo; las ventas suben solas al volver la conexión.
-- La hoja trae pestañas listas para consultar o hacer tablas dinámicas: **Ventas**, **Detalle**, **Turnos**, **Menú** y **Empleados**.
+La base oficial de la caja puede estar en PostgreSQL (Supabase): ver [`supabase/LEEME.md`](../supabase/LEEME.md). Los archivos .db de esta carpeta siguen sirviendo como copia para consultar sin internet.
 
 ## Opción A · Archivo .db automático en una carpeta (un solo computador)
 
