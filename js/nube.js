@@ -4,7 +4,8 @@
      creados en Supabase → Authentication). Las tablas solo aceptan esa cuenta.
    - Después de cada cambio la caja trae lo nuevo de la base, une sus cambios
      con los de los demás equipos y sube solo los registros que cambiaron.
-   - Cada 10 segundos revisa si otro equipo guardó algo.
+   - Apenas otro equipo guarda algo, la base avisa al instante (Supabase Realtime)
+     y esta caja trae el cambio. Si el aviso no llega, revisa cada 10 segundos.
    - Cada equipo guarda una copia de trabajo para poder vender sin internet.
    Esquema de la base: supabase/esquema.sql
    ===================================================================== */
@@ -15,8 +16,9 @@
   // La dirección del proyecto, la llave pública y el correo se guardan en cada equipo
   // (el repositorio es público). Se ponen con "Conectar" o con el link de Ajustes.
   const K_CONF = "buencafe_nube", K_TOKEN = "buencafe_nube_token";
-  const CADA_SEGUNDOS = 10;
-  const COLECCIONES = ["categorias", "productos", "usuarios", "ventas", "cuentas", "turnos"];
+  const CADA_SEGUNDOS = 10, CON_AVISOS_SEGUNDOS = 60;
+  // orden de subida: primero a lo que otros apuntan (categoría → producto, empleado → turno → venta)
+  const COLECCIONES = ["categorias", "productos", "usuarios", "turnos", "ventas", "cuentas"];
   const TABLAS = ["negocio", ...COLECCIONES]; // tabla = colección (mismos nombres)
   const CON_ORDEN = ["categorias", "productos"];
   const leerJSON = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
@@ -174,6 +176,7 @@
     fusionar, confDeLink,
     estado: "apagado", error: null, ultimo: null, alCambiar: null,
     _app: null, _base: null, _timer: null, _corriendo: false, _otraVez: false, _bucle: false,
+    _ws: null, _wsVivo: false, _wsLatido: null, _wsReintento: null, _wsEspera: 1, _wsToken: null, _wsRef: 0, _ultimaSync: 0,
     configurada() { return true; },
     conSesion() { return !!leerJSON(K_TOKEN); },
     correo() { const c = conf(); return (c && c.correo) || ""; },
@@ -199,10 +202,77 @@
       await this.sincronizar();
     },
     _arrancarBucle() {
-      if (this._bucle) return; this._bucle = true;
-      setInterval(() => { if (document.visibilityState === "visible") this.sincronizar(); }, CADA_SEGUNDOS * 1000);
-      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") this.sincronizar(); });
-      addEventListener("online", () => this.sincronizar());
+      if (this._bucle) return this._avisos(); this._bucle = true;
+      setInterval(() => {
+        if (document.visibilityState !== "visible") return;
+        // con avisos al instante solo hace falta una revisión de respaldo cada minuto
+        if (this._wsVivo && Date.now() - this._ultimaSync < CON_AVISOS_SEGUNDOS * 1000) return;
+        this.sincronizar();
+      }, CADA_SEGUNDOS * 1000);
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { this.sincronizar(); this._avisos(); } });
+      addEventListener("online", () => { this.sincronizar(); this._avisos(); });
+      this._avisos();
+    },
+
+    // ---------------------------------------------------------------- avisos al instante (Supabase Realtime)
+    // Se suscribe a los cambios de las tablas; cada aviso dispara una sincronización.
+    // Usa el protocolo de Realtime (Phoenix) directamente para no cargar más librerías.
+    async _avisos() {
+      if (typeof WebSocket === "undefined" || !this.conSesion()) return;
+      if (this._ws && this._ws.readyState <= 1) return; // conectando o abierto
+      clearTimeout(this._wsReintento);
+      const c = conf();
+      let tk;
+      try { tk = await token(c); } catch (e) { return this._reintentarAvisos(); }
+      if (this._ws && this._ws.readyState <= 1) return;
+      const ws = new WebSocket(c.url.replace(/^http/, "ws") + "/realtime/v1/websocket?apikey=" + encodeURIComponent(c.llave) + "&vsn=1.0.0");
+      this._ws = ws; this._wsVivo = false;
+      const tema = "realtime:caja", joinRef = String(++this._wsRef);
+      const enviar = (topic, event, payload, jr) => { if (ws.readyState === 1) ws.send(JSON.stringify({ topic, event, payload, ref: String(++this._wsRef), join_ref: jr })); };
+      ws.onopen = () => {
+        this._wsToken = tk;
+        enviar(tema, "phx_join", {
+          config: { broadcast: { self: false, ack: false }, presence: { key: "" }, private: false,
+                    postgres_changes: TABLAS.map((t) => ({ event: "*", schema: "public", table: t })) },
+          access_token: tk
+        }, joinRef);
+        clearInterval(this._wsLatido);
+        this._wsLatido = setInterval(async () => {
+          enviar("phoenix", "heartbeat", {});
+          // la sesión se renueva cada hora: avisarle a Realtime el token nuevo
+          try { const nuevo = await token(c); if (nuevo !== this._wsToken) { this._wsToken = nuevo; enviar(tema, "access_token", { access_token: nuevo }, joinRef); } } catch (e) { }
+        }, 25000);
+      };
+      ws.onmessage = (ev) => {
+        let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (m.topic !== tema) return;
+        if (m.event === "phx_reply" && m.ref === joinRef) {
+          if (m.payload && m.payload.status === "ok") { this._wsVivo = true; this._wsEspera = 1; this.sincronizar(); }
+          else ws.close();
+        } else if (m.event === "postgres_changes") this._avisoRemoto();
+        else if (m.event === "phx_error" || m.event === "phx_close") ws.close();
+      };
+      ws.onclose = () => {
+        if (this._ws !== ws) return;
+        clearInterval(this._wsLatido); this._ws = null; this._wsVivo = false;
+        this._reintentarAvisos();
+      };
+    },
+    _reintentarAvisos() {
+      if (!this.conSesion()) return;
+      clearTimeout(this._wsReintento);
+      this._wsReintento = setTimeout(() => this._avisos(), this._wsEspera * 1000);
+      this._wsEspera = Math.min(this._wsEspera * 2, 60);
+    },
+    _cerrarAvisos() {
+      clearTimeout(this._wsReintento); clearInterval(this._wsLatido);
+      const ws = this._ws; this._ws = null; this._wsVivo = false;
+      if (ws) try { ws.close(); } catch (e) { }
+    },
+    // otro equipo guardó algo: traerlo ya (se juntan los avisos que llegan seguidos)
+    _avisoRemoto() {
+      clearTimeout(this._timerAviso);
+      this._timerAviso = setTimeout(() => this.sincronizar(), 200);
     },
     // texto: link de conexión o dirección del proyecto (https://xxxx.supabase.co)
     async conectar({ texto, llave, correo, clave }) {
@@ -236,10 +306,10 @@
       await this.conectar({ correo, clave });
       return { confirmar: false };
     },
-    desconectar() { localStorage.removeItem(K_TOKEN); this._poner("desconectado"); },
+    desconectar() { localStorage.removeItem(K_TOKEN); this._cerrarAvisos(); this._poner("desconectado"); },
     programar() {
       if (!this.configurada() || !this.conSesion()) return;
-      clearTimeout(this._timer); this._timer = setTimeout(() => this.sincronizar(), 1500);
+      clearTimeout(this._timer); this._timer = setTimeout(() => this.sincronizar(), 500);
     },
 
     async sincronizar() {
@@ -255,8 +325,9 @@
           const orden = base ? copia(base.orden) : { categorias: {}, productos: {} };
           const desde = base && base.cursor ? restarSegundos(base.cursor, 120) : null;
           let cursor = base ? base.cursor : null, hayAlgo = !!base;
-          for (const t of TABLAS) {
-            const filas = await traer(c, t, desde);
+          const todas = await Promise.all(TABLAS.map((t) => traer(c, t, desde)));
+          for (const [i, t] of TABLAS.entries()) {
+            const filas = todas[i];
             if (filas.length) { hayAlgo = true; const u = filas[filas.length - 1].actualizado; if (!cursor || u > cursor) cursor = u; }
             aplicar(remoto, orden, t, filas);
           }
@@ -294,7 +365,7 @@
           const final = igual(ahora, local) ? unido : fusionar(local, ahora, unido);
           if (!igual(final, ahora)) this._app.reemplazar(copia(final));
           if (!igual(final, unido)) this._otraVez = true;
-          this.ultimo = new Date();
+          this.ultimo = new Date(); this._ultimaSync = Date.now();
           return this._poner("ok");
         }
         throw new ErrorNube("Muchos equipos guardando a la vez; se reintentará.", "servidor");

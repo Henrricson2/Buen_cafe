@@ -313,3 +313,153 @@ revoke execute on function public.caja_tocar(), public.caja_negocio_llenar(), pu
   from public, anon, authenticated;
 revoke execute on function public.caja_fecha_local(text) from public, anon;
 grant execute on function public.caja_fecha_local(text) to authenticated;
+
+-- ============================================================ reglas de la base de datos
+-- Reglas que la base hace cumplir sola, además de las de la app:
+--  · Claves foráneas: un producto apunta a una categoría que existe, una venta a su
+--    turno y a su empleado, un turno a su empleado y cada línea de venta a su producto.
+--    Las columnas de enlace solo se llenan si el registro existe; el dato original
+--    siempre queda en `datos`. Así una venta nunca se rechaza por un enlace roto.
+--  · Restricciones (check / not null): precios y totales no negativos, cantidades de
+--    al menos 1, nombres no vacíos, y solo los estados y roles que usa la caja.
+--  · Nada se borra de verdad: los registros quitados quedan con borrado = true,
+--    para que todos los equipos se enteren y los enlaces no se rompan.
+create or replace function public.caja_productos_llenar() returns trigger language plpgsql
+  set search_path = '' as $$
+begin
+  new.categoria_id := (select c.id from public.categorias c where c.id = new.datos->>'cat');
+  new.nombre := new.datos->>'nombre';
+  new.precio := coalesce((new.datos->>'precio')::numeric, 0)::int;
+  new.activo := coalesce((new.datos->>'activo')::boolean, true);
+  new.opciones := coalesce(new.datos->'opciones', '[]'::jsonb);
+  return new;
+end $$;
+
+create or replace function public.caja_turnos_llenar() returns trigger language plpgsql
+  set search_path = '' as $$
+begin
+  new.empleado_id := (select u.id from public.usuarios u where u.id = new.datos->>'usuarioId');
+  new.empleado := new.datos->>'usuarioNombre';
+  new.apertura := public.caja_fecha_local(new.datos->>'apertura');
+  new.cierre := public.caja_fecha_local(new.datos->>'cierre');
+  new.fecha := new.apertura::date;
+  new.base := coalesce((new.datos->>'base')::numeric, 0)::int;
+  new.vendido := (new.datos->>'vendido')::numeric::int; new.esperado := (new.datos->>'esperado')::numeric::int;
+  new.contado := (new.datos->>'contado')::numeric::int; new.diferencia := (new.datos->>'diferencia')::numeric::int;
+  new.observaciones := nullif(new.datos->>'obs', '');
+  return new;
+end $$;
+
+create or replace function public.caja_ventas_llenar() returns trigger language plpgsql
+  set search_path = '' as $$
+begin
+  new.numero := (new.datos->>'numero')::int;
+  new.fecha_hora := public.caja_fecha_local(new.datos->>'fecha');
+  new.fecha := new.fecha_hora::date;
+  new.mes := to_char(new.fecha_hora, 'YYYY-MM');
+  new.hora := extract(hour from new.fecha_hora)::int;
+  new.dia_semana := (array['domingo','lunes','martes','miércoles','jueves','viernes','sábado'])[extract(dow from new.fecha_hora)::int + 1];
+  new.empleado_id := (select u.id from public.usuarios u where u.id = new.datos->>'usuarioId');
+  new.empleado := new.datos->>'usuarioNombre';
+  new.turno_id := (select t.id from public.turnos t where t.id = new.datos->>'turnoId');
+  new.cliente := nullif(new.datos->>'cliente', '');
+  new.total := coalesce((new.datos->>'total')::numeric, 0)::int;
+  new.metodo_pago := new.datos->>'metodo';
+  new.recibido := (new.datos->>'recibido')::numeric::int; new.cambio := (new.datos->>'cambio')::numeric::int;
+  new.nota := nullif(new.datos->>'nota', '');
+  new.estado := coalesce(new.datos->>'estado', 'ok');
+  new.motivo_anulacion := new.datos->>'motivo'; new.anulada_por := new.datos->>'anuladaPor';
+  return new;
+end $$;
+
+create or replace function public.caja_ventas_items() returns trigger language plpgsql
+  security definer set search_path = '' as $$
+begin
+  delete from public.venta_items where venta_id = new.id;
+  if not new.borrado then
+    insert into public.venta_items (venta_id, linea, producto_id, producto, opcion, cantidad, precio_unitario)
+    select new.id, ord::int, (select p.id from public.productos p where p.id = it->>'pid'),
+           coalesce(it->>'nombre', ''), nullif(it->>'opcion', ''),
+           greatest(coalesce((it->>'cant')::numeric, 1), 1)::int, greatest(coalesce((it->>'precio')::numeric, 0), 0)::int
+    from jsonb_array_elements(coalesce(new.datos->'items', '[]'::jsonb)) with ordinality as x(it, ord);
+  end if;
+  return null;
+end $$;
+revoke execute on function public.caja_productos_llenar(), public.caja_turnos_llenar(), public.caja_ventas_llenar(),
+  public.caja_ventas_items() from public, anon, authenticated;
+
+-- vuelve a calcular las columnas de los registros que ya estaban (no cambia `datos` ni avisa a los equipos)
+alter table public.productos disable trigger a_tocar_productos;
+alter table public.turnos disable trigger a_tocar_turnos;
+alter table public.ventas disable trigger a_tocar_ventas;
+update public.productos set datos = datos;
+update public.turnos set datos = datos;
+update public.ventas set datos = datos;
+alter table public.productos enable trigger a_tocar_productos;
+alter table public.turnos enable trigger a_tocar_turnos;
+alter table public.ventas enable trigger a_tocar_ventas;
+
+do $$
+declare r record;
+begin
+  for r in select * from (values
+    -- tabla, nombre, definición
+    ('productos',   'fk_productos_categoria',   'foreign key (categoria_id) references public.categorias(id) on delete set null'),
+    ('turnos',      'fk_turnos_empleado',       'foreign key (empleado_id) references public.usuarios(id) on delete set null'),
+    ('ventas',      'fk_ventas_empleado',       'foreign key (empleado_id) references public.usuarios(id) on delete set null'),
+    ('ventas',      'fk_ventas_turno',          'foreign key (turno_id) references public.turnos(id) on delete set null'),
+    ('venta_items', 'fk_items_producto',        'foreign key (producto_id) references public.productos(id) on delete set null'),
+    ('negocio',     'ck_negocio_datos',         'check (jsonb_typeof(datos) = ''object'')'),
+    ('categorias',  'ck_categorias_datos',      'check (jsonb_typeof(datos) = ''object'' and datos->>''id'' = id)'),
+    ('categorias',  'ck_categorias_nombre',     'check (borrado or length(trim(nombre)) > 0)'),
+    ('productos',   'ck_productos_datos',       'check (jsonb_typeof(datos) = ''object'' and datos->>''id'' = id)'),
+    ('productos',   'ck_productos_nombre',      'check (borrado or length(trim(nombre)) > 0)'),
+    ('productos',   'ck_productos_precio',      'check (precio >= 0)'),
+    ('productos',   'ck_productos_opciones',    'check (jsonb_typeof(opciones) = ''array'')'),
+    ('usuarios',    'ck_usuarios_datos',        'check (jsonb_typeof(datos) = ''object'' and datos->>''id'' = id)'),
+    ('usuarios',    'ck_usuarios_nombre',       'check (borrado or length(trim(nombre)) > 0)'),
+    ('usuarios',    'ck_usuarios_rol',          'check (rol in (''admin'', ''empleado''))'),
+    ('usuarios',    'ck_usuarios_estado',       'check (estado in (''activo'', ''pendiente'', ''inactivo''))'),
+    ('turnos',      'ck_turnos_datos',          'check (jsonb_typeof(datos) = ''object'' and datos->>''id'' = id)'),
+    ('turnos',      'ck_turnos_apertura',       'check (apertura is not null)'),
+    ('turnos',      'ck_turnos_base',           'check (base >= 0)'),
+    ('ventas',      'ck_ventas_datos',          'check (jsonb_typeof(datos) = ''object'' and datos->>''id'' = id)'),
+    ('ventas',      'ck_ventas_numero',         'check (numero > 0)'),
+    ('ventas',      'ck_ventas_fecha',          'check (fecha_hora is not null)'),
+    ('ventas',      'ck_ventas_total',          'check (total >= 0)'),
+    ('ventas',      'ck_ventas_estado',         'check (estado in (''ok'', ''anulada''))'),
+    ('ventas',      'ck_ventas_items',          'check (jsonb_typeof(datos->''items'') = ''array'')'),
+    ('venta_items', 'ck_items_cantidad',        'check (cantidad >= 1)'),
+    ('venta_items', 'ck_items_precio',          'check (precio_unitario >= 0)'),
+    ('cuentas',     'ck_cuentas_datos',         'check (jsonb_typeof(datos) = ''object'' and datos->>''id'' = id)'),
+    ('cuentas',     'ck_cuentas_total',         'check (total >= 0)')
+  ) as v(tabla, nombre, def) loop
+    execute format('alter table public.%I drop constraint if exists %I', r.tabla, r.nombre);
+    execute format('alter table public.%I add constraint %I %s', r.tabla, r.nombre, r.def);
+  end loop;
+end $$;
+create index if not exists ix_turnos_empleado on public.turnos(empleado_id);
+
+comment on table public.negocio     is 'Datos del negocio para el recibo (una sola fila).';
+comment on table public.categorias  is 'Categorías del menú.';
+comment on table public.productos   is 'Productos del menú; categoria_id → categorias.';
+comment on table public.usuarios    is 'Empleados de la caja.';
+comment on table public.turnos      is 'Turnos de caja con su cuadre; empleado_id → usuarios.';
+comment on table public.ventas      is 'Facturas; turno_id → turnos, empleado_id → usuarios.';
+comment on table public.venta_items is 'Líneas de cada factura (las llena la base); venta_id → ventas, producto_id → productos.';
+comment on table public.cuentas     is 'Cuentas abiertas (mesas sin cobrar).';
+
+-- ============================================================ cambios al instante (Supabase Realtime)
+-- La base avisa a cada caja conectada apenas otro equipo guarda algo.
+-- Cada caja solo recibe el aviso si su cuenta puede ver la tabla (mismas reglas de seguridad).
+do $$
+declare t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['negocio','categorias','productos','usuarios','turnos','ventas','cuentas'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;

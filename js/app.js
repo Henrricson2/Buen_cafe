@@ -878,7 +878,7 @@
       $("#aj-nube-con").onclick = modalConectarNube;
       return;
     }
-    caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos conectados comparten los mismos datos. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
+    caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos conectados comparten los mismos datos. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE._wsVivo ? " · los cambios de otros equipos llegan al instante" : ""}${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
       <label>Link para conectar otro equipo (ábrelo en el celular o en otro PC; pedirá la contraseña de la cuenta de la caja)</label>
       <div style="display:flex;gap:6px"><input id="aj-nube-link" readonly value="${esc(NUBE.link())}"><button class="btn suave peq" id="aj-nube-copiar">Copiar</button></div>
       <p><button class="btn suave peq" id="aj-nube-ya">Sincronizar ahora</button> <button class="btn linea peq" id="aj-nube-off">Cerrar sesión en este equipo</button></p>`;
