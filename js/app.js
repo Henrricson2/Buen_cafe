@@ -7,7 +7,6 @@
   "use strict";
 
   const CLAVE_DB = "buencafe_caja_v1";
-  const CLAVE_SESION = "buencafe_sesion";
   const METODOS = ["Efectivo", "Nequi", "Daviplata", "Tarjeta", "Transferencia", "Bancolombia QR"];
 
   // ---------------------------------------------------------------- utilidades
@@ -120,106 +119,101 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") cerrarModal(); });
 
   // ================================================================ ACCESO
+  // Cada persona entra con su propio correo y contraseña (Supabase Auth, ver js/nube.js).
+  // La base decide: la primera persona registrada es Administrador, las demás quedan pendientes.
   function mostrarAcceso(cual) {
     $("#pantalla-acceso").classList.remove("oculto");
     $("#app").classList.add("oculto");
-    // sin conexión a la base de datos no se entra (todo vive en la base, no en el navegador)
-    if (window.CajaNube && !CajaNube.conSesion()) cual = "nube";
     $("#nube-cargando").classList.toggle("oculto", cual !== "cargando");
-    $("#form-nube").classList.toggle("oculto", cual !== "nube");
-    if (cual === "nube" || cual === "cargando") {
-      $("#form-login").classList.add("oculto"); $("#form-registro").classList.add("oculto");
-      $("#acceso-titulo").textContent = cual === "nube" ? "Conectar con la base de datos" : "Caja registradora";
-      $("#acceso-sub").textContent = cual === "nube" ? "Una sola vez en cada equipo (PC o celular)" : "Un momento…";
-      if (cual === "nube") { $("#nube-correo").value = CajaNube.correo() || $("#nube-correo").value; setTimeout(() => $(CajaNube.correo() ? "#nube-clave" : "#nube-correo").focus(), 30); }
-      return;
-    }
-    const primero = db.usuarios.length === 0;
-    if (primero) cual = "registro";
     $("#form-login").classList.toggle("oculto", cual !== "login");
     $("#form-registro").classList.toggle("oculto", cual !== "registro");
-    $("#aviso-primer-admin").classList.toggle("oculto", !primero);
-    $("#aviso-pendiente").classList.toggle("oculto", primero);
-    $("#acceso-titulo").textContent = cual === "login" ? "Caja registradora" : (primero ? "¡Bienvenido! Configuremos tu caja" : "Registro de empleado");
-    $("#acceso-sub").textContent = cual === "login" ? "Ingresa con tu usuario para empezar a vender" : "Crea tu cuenta para registrar tus ventas";
     $$(".error").forEach((e) => e.classList.add("oculto"));
-    const f = cual === "login" ? $("#login-usuario") : $("#reg-nombre");
+    if (cual === "cargando") { $("#acceso-titulo").textContent = "Caja registradora"; $("#acceso-sub").textContent = "Un momento…"; return; }
+    $("#acceso-titulo").textContent = cual === "login" ? "Caja registradora" : "Crea tu cuenta";
+    $("#acceso-sub").textContent = cual === "login" ? "Ingresa con tu correo para empezar a vender" : "Con tu correo y una contraseña";
+    if (cual === "registro") {
+      $("#aviso-primer-admin").classList.add("oculto"); $("#aviso-pendiente").classList.add("oculto");
+      NUBE.hayAdmin().then((hay) => {
+        $("#aviso-primer-admin").classList.toggle("oculto", hay);
+        $("#aviso-pendiente").classList.toggle("oculto", !hay);
+        if (!hay) $("#acceso-titulo").textContent = "¡Bienvenido! Configuremos tu caja";
+      });
+    }
+    let f = $("#reg-nombre");
+    if (cual === "login") {
+      if (!$("#login-correo").value && NUBE.correo()) $("#login-correo").value = NUBE.correo();
+      f = $("#login-correo").value ? $("#login-clave") : $("#login-correo");
+    }
     setTimeout(() => f.focus(), 30);
   }
   $$("[data-ir]").forEach((b) => b.addEventListener("click", () => mostrarAcceso(b.dataset.ir)));
 
   function errorEn(id, msg) { const e = $(id); e.textContent = msg; e.classList.remove("oculto"); }
+  const correoValido = (c) => /^\S+@\S+\.\S+$/.test(c);
 
-  // ---- formulario de conexión con la base de datos
-  async function accionNube(crear) {
-    const correo = $("#nube-correo").value.trim(), clave = $("#nube-clave").value;
-    $("#nube-error").classList.add("oculto");
-    if (!/^\S+@\S+\.\S+$/.test(correo)) return errorEn("#nube-error", "Escribe el correo de la cuenta de la caja.");
-    if (clave.length < 6) return errorEn("#nube-error", "La contraseña debe tener mínimo 6 caracteres.");
-    const b = $("#nube-entrar"); b.disabled = true; b.textContent = crear ? "Creando cuenta…" : "Conectando…";
-    try {
-      if (crear) {
-        const r = await CajaNube.crearCuenta({ correo, clave });
-        if (r.confirmar) { alerta("Revisa tu correo 📧", `Supabase envió un correo a <b>${esc(correo)}</b> para confirmar la cuenta. Ábrelo, confirma y luego vuelve aquí y pulsa <b>Conectar</b>.`); return; }
-      } else await CajaNube.conectar({ correo, clave });
-      $("#nube-clave").value = "";
-      toast("☁️ Conectado con la base de datos");
-      entrarTrasConectar();
-    } catch (er) { errorEn("#nube-error", er.message || String(er)); }
-    finally { b.disabled = false; b.textContent = "Conectar ☁️"; }
+  // Con la sesión ya abierta: registrar a la persona en la caja (si es nueva) y entrar si está activa
+  async function entrarConSesion(nombre) {
+    const u = await NUBE.registro(nombre);
+    if (!u || u.estado !== "activo") {
+      NUBE.desconectar();
+      mostrarAcceso("login");
+      if (u && u.estado === "pendiente") alerta("Cuenta pendiente ⏳", `Hola <b>${esc(u.nombre)}</b>. Tu cuenta ya está creada; pídele al administrador que la apruebe en la pestaña <b>Empleados</b> y luego entra con tu correo.`);
+      else errorEn("#login-error", "Esta cuenta está desactivada. Habla con el administrador.");
+      return;
+    }
+    mostrarAcceso("cargando");
+    await NUBE.activar();
+    const yoEnDb = db.usuarios.find((x) => x.id === u.id);
+    if (NUBE.estado !== "ok" && !yoEnDb) {
+      NUBE.desconectar(); mostrarAcceso("login");
+      return errorEn("#login-error", "No se pudieron traer los datos: " + (NUBE.error || "revisa el internet"));
+    }
+    iniciarSesion(yoEnDb || u);
   }
-  $("#form-nube").addEventListener("submit", (e) => { e.preventDefault(); accionNube(false); });
-  $("#nube-crear").addEventListener("click", () => {
-    if (!$("#nube-correo").value.trim() || $("#nube-clave").value.length < 6) return errorEn("#nube-error", "Escribe el correo y una contraseña (mínimo 6 caracteres) para la nueva cuenta de la caja y vuelve a pulsar Crear.");
-    confirmar("Crear la cuenta de la caja", `Se creará la cuenta <b>${esc($("#nube-correo").value.trim())}</b>. Es la que usarán todos los equipos de la cafetería para conectarse; guarda bien la contraseña.`, "Crear cuenta", () => accionNube(true));
-  });
-  function entrarTrasConectar() {
-    let id = null; try { id = sessionStorage.getItem(CLAVE_SESION); } catch (e) { }
-    const u = id && db.usuarios.find((x) => x.id === id && x.estado === "activo");
-    if (u) iniciarSesion(u); else mostrarAcceso("login");
+  async function conBoton(btn, texto, fn) {
+    const antes = btn.textContent; btn.disabled = true; btn.textContent = texto;
+    try { await fn(); } finally { btn.disabled = false; btn.textContent = antes; }
   }
 
   $("#form-login").addEventListener("submit", (e) => {
     e.preventDefault();
-    const usuario = $("#login-usuario").value.trim().toLowerCase();
-    const clave = $("#login-clave").value;
-    const u = db.usuarios.find((x) => x.usuario === usuario);
-    if (!u || u.hash !== hashClave(clave, u.sal)) return errorEn("#login-error", "Usuario o contraseña incorrectos.");
-    if (u.estado === "pendiente") return errorEn("#login-error", "Tu cuenta aún no ha sido aprobada por el administrador.");
-    if (u.estado === "inactivo") return errorEn("#login-error", "Esta cuenta está desactivada. Habla con el administrador.");
-    $("#login-clave").value = "";
-    iniciarSesion(u);
+    const correo = $("#login-correo").value.trim(), clave = $("#login-clave").value;
+    if (!correoValido(correo)) return errorEn("#login-error", "Escribe tu correo.");
+    conBoton($("#login-entrar"), "Entrando…", async () => {
+      try { await NUBE.entrar({ correo, clave }); }
+      catch (er) { return errorEn("#login-error", er.message || String(er)); }
+      $("#login-clave").value = "";
+      try { await entrarConSesion(""); }
+      catch (er) { NUBE.desconectar(); mostrarAcceso("login"); errorEn("#login-error", er.message || String(er)); }
+    });
   });
 
   $("#form-registro").addEventListener("submit", (e) => {
     e.preventDefault();
     const nombre = $("#reg-nombre").value.trim();
-    const usuario = $("#reg-usuario").value.trim().toLowerCase();
+    const correo = $("#reg-correo").value.trim().toLowerCase();
     const c1 = $("#reg-clave").value, c2 = $("#reg-clave2").value;
     if (nombre.length < 2) return errorEn("#reg-error", "Escribe tu nombre.");
-    if (!/^[a-z0-9._-]{3,}$/.test(usuario)) return errorEn("#reg-error", "El usuario debe tener mínimo 3 letras o números, sin espacios.");
-    if (db.usuarios.some((u) => u.usuario === usuario)) return errorEn("#reg-error", "Ese usuario ya existe, elige otro.");
-    if (c1.length < 4) return errorEn("#reg-error", "La contraseña debe tener mínimo 4 caracteres.");
+    if (!correoValido(correo)) return errorEn("#reg-error", "Escribe un correo válido.");
+    if (c1.length < 6) return errorEn("#reg-error", "La contraseña debe tener mínimo 6 caracteres.");
     if (c1 !== c2) return errorEn("#reg-error", "Las contraseñas no coinciden.");
-    const primero = db.usuarios.length === 0;
-    const u = crearUsuario(nombre, usuario, c1, primero ? "admin" : "empleado", primero ? "activo" : "pendiente");
-    $("#form-registro").reset();
-    if (primero) { toast("¡Cuenta de administrador creada!"); iniciarSesion(u); }
-    else {
-      mostrarAcceso("login");
-      alerta("Cuenta creada 🦋", `Listo, <b>${esc(nombre)}</b>. Pídele al administrador que apruebe tu cuenta en la pestaña <b>Empleados</b> y luego podrás entrar con el usuario <b>${esc(usuario)}</b>.`);
-    }
+    conBoton($("#reg-crear"), "Creando cuenta…", async () => {
+      let r;
+      try { r = await NUBE.crearCuenta({ nombre, correo, clave: c1 }); }
+      catch (er) { return errorEn("#reg-error", er.message || String(er)); }
+      $("#form-registro").reset();
+      $("#login-correo").value = correo;
+      if (r.confirmar) {
+        mostrarAcceso("login");
+        return alerta("Revisa tu correo 📧", `Te enviamos un correo a <b>${esc(correo)}</b>. Ábrelo y pulsa el enlace para confirmar (si la página que abre no carga, no importa: la cuenta ya queda confirmada). Luego vuelve aquí y entra con tu correo y contraseña.`);
+      }
+      try { await entrarConSesion(nombre); }
+      catch (er) { NUBE.desconectar(); mostrarAcceso("login"); errorEn("#login-error", er.message || String(er)); }
+    });
   });
-
-  function crearUsuario(nombre, usuario, clave, rol, estado) {
-    const sal = uid();
-    const u = { id: uid(), nombre, usuario, sal, hash: hashClave(clave, sal), rol, estado, creado: new Date().toISOString() };
-    db.usuarios.push(u); guardar(); return u;
-  }
 
   function iniciarSesion(u) {
     yo = u;
-    try { sessionStorage.setItem(CLAVE_SESION, u.id); } catch (e) { /* sin sesión persistente */ }
     $("#pantalla-acceso").classList.add("oculto");
     $("#app").classList.remove("oculto");
     $("#yo-nombre").textContent = u.nombre;
@@ -230,10 +224,15 @@
     if (!turnoAbierto()) setTimeout(() => modalAbrirTurno(), 250);
     else toast("¡Hola de nuevo, " + u.nombre.split(" ")[0] + "!");
   }
+  function cerrarSesion() {
+    yo = null; pintarAvisoAuto();
+    mostrarAcceso("cargando");
+    // se guarda lo último en la base antes de cerrar la sesión de este equipo
+    Promise.resolve(NUBE.sincronizar()).finally(() => { NUBE.desconectar(); mostrarAcceso("login"); });
+  }
   $("#btn-salir").addEventListener("click", () => {
-    const salir = () => { yo = null; try { sessionStorage.removeItem(CLAVE_SESION); } catch (e) { } mostrarAcceso("login"); pintarAvisoAuto(); };
-    if (pedido.items.length) confirmar("¿Salir?", "Tienes un pedido sin cobrar. Si sales se perderá (puedes usar <b>Guardar cuenta</b> antes).", "Salir de todos modos", salir);
-    else salir();
+    if (pedido.items.length) confirmar("¿Salir?", "Tienes un pedido sin cobrar. Si sales se perderá (puedes usar <b>Guardar cuenta</b> antes).", "Salir de todos modos", cerrarSesion);
+    else cerrarSesion();
   });
 
   // ================================================================ NAVEGACIÓN
@@ -757,9 +756,10 @@
     const vendidoHoy = (id) => db.ventas.filter((v) => v.usuarioId === id && v.estado === "ok" && diaLocal(v.fecha) === hoy).reduce((s, v) => s + v.total, 0);
     const etq = { activo: '<span class="etiqueta verde">Activo</span>', pendiente: '<span class="etiqueta">Pendiente</span>', inactivo: '<span class="etiqueta gris">Inactivo</span>' };
     $("#vista-empleados").innerHTML = `
-      <div class="titulo-vista"><h2>👥 Empleados</h2><button class="btn verde" id="emp-nuevo">+ Crear empleado</button></div>
+      <div class="titulo-vista"><h2>👥 Empleados</h2></div>
+      <p style="font-size:.9rem">Cada persona se registra en la caja con su propio correo y contraseña. Aquí apruebas a los nuevos, les das o quitas el rol de administrador y desactivas a quien ya no trabaje. Para cambiar la contraseña cada quien usa la suya (o se crea otra cuenta).</p>
       <div class="panel scroll-x"><table>
-        <tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Estado</th><th>Turno</th><th class="num">Vendido hoy</th><th>Acciones</th></tr>
+        <tr><th>Nombre</th><th>Correo</th><th>Rol</th><th>Estado</th><th>Turno</th><th class="num">Vendido hoy</th><th>Acciones</th></tr>
         ${db.usuarios.map((u) => `<tr>
           <td><b>${esc(u.nombre)}</b></td><td>${esc(u.usuario)}</td><td>${u.rol === "admin" ? "Administrador" : "Empleado"}</td><td>${etq[u.estado]}</td>
           <td>${turnoAbierto(u.id) ? '<span class="etiqueta verde">Abierto</span>' : "—"}</td>
@@ -769,7 +769,6 @@
             ${u.id !== yo.id && u.estado === "activo" ? `<button class="btn linea peq" data-acc="desactivar" data-u="${u.id}">Desactivar</button>` : ""}
             ${u.id !== yo.id && u.estado === "inactivo" ? `<button class="btn suave peq" data-acc="aprobar" data-u="${u.id}">Reactivar</button>` : ""}
             ${u.id !== yo.id ? `<button class="btn suave peq" data-acc="rol" data-u="${u.id}">${u.rol === "admin" ? "Quitar admin" : "Hacer admin"}</button>` : ""}
-            <button class="btn suave peq" data-acc="clave" data-u="${u.id}">Cambiar clave</button>
           </td></tr>`).join("")}
       </table></div>`;
     $$("[data-acc]").forEach((b) => b.onclick = () => {
@@ -778,27 +777,6 @@
       if (acc === "aprobar") { u.estado = "activo"; guardar(); pintarEmpleados(); toast(u.nombre + " ya puede entrar"); }
       if (acc === "desactivar") confirmar("Desactivar", `${esc(u.nombre)} no podrá entrar a la caja. Sus ventas se conservan.`, "Desactivar", () => { u.estado = "inactivo"; guardar(); pintarEmpleados(); });
       if (acc === "rol") { u.rol = u.rol === "admin" ? "empleado" : "admin"; guardar(); pintarEmpleados(); }
-      if (acc === "clave") modal(`<h2>Nueva contraseña</h2><p>Para <b>${esc(u.nombre)}</b></p><form id="f-cl"><input id="cl-n" type="password" minlength="4" required placeholder="mínimo 4 caracteres">
-        <div class="pie"><button type="button" class="btn linea" data-no>Cancelar</button><button class="btn">Guardar</button></div></form>`, (m) => {
-        m.querySelector("[data-no]").onclick = cerrarModal;
-        $("#f-cl", m).onsubmit = (e) => { e.preventDefault(); u.sal = uid(); u.hash = hashClave($("#cl-n", m).value, u.sal); guardar(); cerrarModal(); toast("Contraseña actualizada"); };
-      });
-    });
-    $("#emp-nuevo").onclick = () => modal(`<h2>Crear empleado</h2><form id="f-ne">
-      <label>Nombre completo</label><input id="ne-nom" required>
-      <label>Usuario</label><input id="ne-us" required pattern="[A-Za-z0-9._\\-]{3,}" placeholder="sin espacios">
-      <label>Contraseña</label><input id="ne-cl" type="password" minlength="4" required>
-      <label>Rol</label><select id="ne-rol"><option value="empleado">Empleado</option><option value="admin">Administrador</option></select>
-      <div id="ne-err" class="error oculto"></div>
-      <div class="pie"><button type="button" class="btn linea" data-no>Cancelar</button><button class="btn verde">Crear</button></div></form>`, (m) => {
-      m.querySelector("[data-no]").onclick = cerrarModal;
-      $("#f-ne", m).onsubmit = (e) => {
-        e.preventDefault();
-        const us = $("#ne-us", m).value.trim().toLowerCase();
-        if (db.usuarios.some((u) => u.usuario === us)) { const er = $("#ne-err", m); er.textContent = "Ese usuario ya existe."; er.classList.remove("oculto"); return; }
-        crearUsuario($("#ne-nom", m).value.trim(), us, $("#ne-cl", m).value, $("#ne-rol", m).value, "activo");
-        cerrarModal(); pintarEmpleados(); toast("Empleado creado");
-      };
     });
   }
 
@@ -847,44 +825,12 @@
   // ---- base de datos compartida PostgreSQL / Supabase (todos los equipos)
   const NUBE = window.CajaNube;
   const TXT_NUBE = { conectando: "Conectando…", sincronizando: "Guardando…", ok: "Base de datos al día", error: "Error con la base de datos", sin_internet: "Sin internet (se guarda al volver)", desconectado: "Sin conectar" };
-  function modalConectarNube() {
-    const conLink = NUBE.configurada();
-    modal(`<h2>☁️ Conectar con la base de datos</h2>
-      <p>${conLink ? "Este equipo ya tiene los datos del proyecto. Solo escribe la contraseña de la cuenta de la caja." : "Pega el <b>link para conectar</b> (sale en Ajustes de un equipo ya conectado). La primera vez deja la dirección y la llave que ya vienen puestas y escribe el correo y la contraseña de la cuenta de la caja."}</p>
-      <form id="f-nube">
-      ${conLink ? "" : `<label>Link de conexión o Project URL</label><input id="nube-url" required value="https://tgacolcrzuacjlsqjrhr.supabase.co">
-      <label>Llave pública (anon / publishable) · solo si pegaste la Project URL</label><input id="nube-llave" autocomplete="off" value="sb_publishable_lQiMElB_SeBtvZ31aD0Hjg_J7o_XaZH">`}
-      <label>Correo de la cuenta de la caja</label><input id="nube-correo" type="email" value="${esc(NUBE.correo())}" required>
-      <label>Contraseña</label><input id="nube-clave" type="password" required>
-      <div class="error oculto" id="nube-error"></div>
-      <div class="pie"><button type="button" class="btn linea" data-no>Cancelar</button><button class="btn verde" id="nube-ok">Conectar</button></div></form>`, (m) => {
-      m.querySelector("[data-no]").onclick = cerrarModal;
-      $("#f-nube", m).onsubmit = async (e) => {
-        e.preventDefault();
-        const b = $("#nube-ok", m); b.disabled = true; b.textContent = "Conectando…";
-        try {
-          await NUBE.conectar({ texto: conLink ? NUBE.link() : $("#nube-url", m).value, llave: conLink ? "" : $("#nube-llave", m).value, correo: $("#nube-correo", m).value, clave: $("#nube-clave", m).value });
-          cerrarModal(); toast("☁️ Conectado con la base de datos");
-        } catch (er) { errorEn("#nube-error", er.message || String(er)); b.disabled = false; b.textContent = "Conectar"; }
-      };
-    });
-  }
   function pintarNubeAjustes() {
     const caja = $("#aj-nube"); if (!caja || !NUBE) return;
-    if (!NUBE.configurada() || !NUBE.conSesion()) {
-      caja.innerHTML = `<p style="font-size:.9rem">Conecta la caja a tu base de datos PostgreSQL (Supabase) para que el PC y los celulares compartan las mismas ventas, turnos, empleados y menú.</p>
-        ${NUBE.error ? `<p style="color:#b00;font-size:.9rem">${esc(NUBE.error)}</p>` : ""}
-        <p><button class="btn verde" id="aj-nube-con">☁️ Conectar con la base de datos</button></p>`;
-      $("#aj-nube-con").onclick = modalConectarNube;
-      return;
-    }
-    caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos conectados comparten los mismos datos. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
-      <label>Link para conectar otro equipo (ábrelo en el celular o en otro PC; pedirá la contraseña de la cuenta de la caja)</label>
-      <div style="display:flex;gap:6px"><input id="aj-nube-link" readonly value="${esc(NUBE.link())}"><button class="btn suave peq" id="aj-nube-copiar">Copiar</button></div>
-      <p><button class="btn suave peq" id="aj-nube-ya">Sincronizar ahora</button> <button class="btn linea peq" id="aj-nube-off">Cerrar sesión en este equipo</button></p>`;
-    $("#aj-nube-copiar").onclick = () => { const i = $("#aj-nube-link"); i.select(); (navigator.clipboard ? navigator.clipboard.writeText(i.value) : Promise.reject()).then(() => toast("Link copiado"), () => { document.execCommand("copy"); toast("Link copiado"); }); };
+    caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos comparten los mismos datos en la base PostgreSQL (Supabase). Cada persona entra con su propio correo. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
+      <p>Para abrir la caja en otro celular o PC solo entra a <b>${esc(location.protocol.startsWith("http") ? location.origin + location.pathname : "https://henrricson2.github.io/Buen_cafe/")}</b> y cada persona inicia sesión con su correo.</p>
+      <p><button class="btn suave peq" id="aj-nube-ya">Sincronizar ahora</button></p>`;
     $("#aj-nube-ya").onclick = () => NUBE.sincronizar();
-    $("#aj-nube-off").onclick = () => confirmar("Cerrar sesión", "Este equipo dejará de compartir datos hasta que vuelvas a escribir la contraseña. Los datos de la base no se borran.", "Cerrar sesión", () => NUBE.desconectar());
   }
   // indicador flotante (también en la pantalla de ingreso, para conectar un equipo nuevo)
   function pintarChipNube() {
@@ -893,19 +839,19 @@
     if (!ch) {
       ch = document.createElement("button"); ch.id = "chip-nube"; ch.className = "btn peq";
       ch.style.cssText = "position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:60;box-shadow:0 3px 12px rgba(0,0,0,.18);font-size:.8rem";
-      ch.onclick = () => { if (!NUBE.configurada() || !NUBE.conSesion()) modalConectarNube(); else NUBE.sincronizar(); };
+      ch.onclick = () => NUBE.sincronizar();
       document.body.appendChild(ch);
     }
-    const des = !NUBE.conSesion();
-    ch.classList.toggle("oculto", des);
-    ch.classList.toggle("verde", des); ch.classList.toggle("suave", !des);
-    ch.textContent = des ? "☁️ Conectar con la base de datos" : "☁️ " + (TXT_NUBE[NUBE.estado] || NUBE.estado);
+    ch.classList.toggle("oculto", !yo);
+    ch.classList.add("suave");
+    ch.textContent = "☁️ " + (TXT_NUBE[NUBE.estado] || NUBE.estado);
     ch.title = NUBE.error || "";
   }
   if (NUBE) {
     NUBE.alCambiar = () => {
       pintarChipNube(); if (vista === "ajustes" && yo) pintarNubeAjustes();
-      if (!NUBE.conSesion() && !$("#form-nube").offsetParent) { yo = null; mostrarAcceso("nube"); if (NUBE.error) errorEn("#nube-error", NUBE.error); }
+      // la sesión venció o la cerraron: volver a pedir el correo y la contraseña
+      if (yo && !NUBE.conSesion()) { yo = null; mostrarAcceso("login"); if (NUBE.error) errorEn("#login-error", "Vuelve a iniciar sesión (" + NUBE.error + ")"); }
     };
   }
   function reemplazarDesdeNube(nuevo) {
@@ -914,10 +860,10 @@
     if (window.BaseDatosCaja) BaseDatosCaja.auto.programar();
     if (yo) {
       const u = db.usuarios.find((x) => x.id === yo.id && x.estado === "activo");
-      if (!u) { yo = null; mostrarAcceso("login"); return; }
+      if (!u) { yo = null; NUBE.desconectar(); mostrarAcceso("login"); errorEn("#login-error", "Tu cuenta fue desactivada o está pendiente. Habla con el administrador."); return; }
       yo = u;
       if (!$("#modal-raiz").innerHTML && !document.activeElement.matches("input, textarea, select")) irA(vista);
-    } else if (!$("#pantalla-acceso").classList.contains("oculto") && $("#nube-cargando").classList.contains("oculto") && $("#form-nube").classList.contains("oculto")) mostrarAcceso("login");
+    }
   }
 
   // ---- base de datos que se actualiza sola (Chrome/Edge en el computador)
@@ -985,7 +931,8 @@
       try { datos = JSON.parse(r.result); } catch (er) { return alerta("Archivo no válido", "Ese archivo no es un respaldo de la caja."); }
       if (!datos || !Array.isArray(datos.usuarios) || !Array.isArray(datos.ventas)) return alerta("Archivo no válido", "Ese archivo no es un respaldo de la caja.");
       confirmar("Restaurar respaldo", `Se reemplazarán los datos actuales por los del respaldo (${datos.ventas.length} ventas, ${datos.usuarios.length} usuarios).`, "Restaurar", () => {
-        db = datos; guardar(); yo = null; mostrarAcceso("login"); toast("Respaldo restaurado. Inicia sesión de nuevo.");
+        datos.usuarios = db.usuarios; // los empleados son las cuentas de la base: no se tocan
+        db = datos; guardar(); irA(vista); toast("Respaldo restaurado");
       });
     };
     r.readAsText(f); e.target.value = "";
@@ -993,16 +940,17 @@
 
   // ================================================================ INICIO
   cargar();
-  let idSesion = null;
-  try { idSesion = sessionStorage.getItem(CLAVE_SESION); } catch (e) { }
-  if (NUBE) {
-    // primero se traen los datos de la base; sin conexión se pide conectar
-    mostrarAcceso(NUBE.conSesion() ? "cargando" : "nube");
-    NUBE.iniciar({ obtener: () => db, reemplazar: reemplazarDesdeNube }).finally(() => {
-      if (!NUBE.conSesion()) mostrarAcceso("nube"); else if (!yo) entrarTrasConectar();
+  // Si este equipo ya tenía la sesión abierta se entra directo; si no, se pide el correo
+  NUBE.iniciar({ obtener: () => db, reemplazar: reemplazarDesdeNube }).then(() => {
+    if (!NUBE.conSesion()) return mostrarAcceso("login");
+    mostrarAcceso("cargando");
+    return entrarConSesion("").catch((er) => {
+      if (NUBE.conSesion() && (er.tipo === "red" || navigator.onLine === false)) {
+        // sin internet: se sigue vendiendo con la copia de este equipo
+        const u = db.usuarios.find((x) => x.id === NUBE.uid() && x.estado === "activo");
+        if (u) { NUBE._listo = true; NUBE._arrancarBucle(); return iniciarSesion(u); }
+      }
+      NUBE.desconectar(); mostrarAcceso("login"); errorEn("#login-error", er.message || String(er));
     });
-  } else {
-    const u = idSesion && db.usuarios.find((x) => x.id === idSesion && x.estado === "activo");
-    if (u) iniciarSesion(u); else mostrarAcceso("login");
-  }
+  });
 })();

@@ -8,14 +8,18 @@ La caja guarda todo en una base **PostgreSQL** en Supabase: el PC y los celulare
 2. Menú izquierdo **SQL Editor → New query**.
 3. Pega todo el contenido de [`esquema.sql`](esquema.sql) y pulsa **Run**. Debe decir *Success*. (Se puede volver a ejecutar sin borrar datos.)
 
-## 2. Conectar cada equipo (obligatorio)
+## 2. Cuentas: cada persona con su correo
 
-La caja ya no guarda nada por su cuenta en el navegador: al abrirla pide conectarse a la base de datos.
+Ya no hay una "cuenta de la caja" compartida ni pantalla para conectar el equipo. Cada persona entra con **su propio correo y contraseña** (Supabase → Authentication → Users).
 
-1. Abre la caja (https://henrricson2.github.io/Buen_cafe/ o el .bat).
-2. **La primera vez**: escribe un correo **real** y una contraseña (mínimo 6) y pulsa **Crear la cuenta de la caja**. Si Supabase envía un correo de confirmación, ábrelo y confirma. Solo se puede crear esta única cuenta.
-3. En cada equipo (PC, celulares): escribe ese correo y contraseña y pulsa **Conectar**. Se hace una sola vez por equipo.
-4. Después aparece el ingreso normal de la caja. El primer empleado registrado en la base queda como **Administrador**; los demás quedan pendientes hasta que él los apruebe.
+1. Abre la caja (https://henrricson2.github.io/Buen_cafe/) en cualquier PC o celular.
+2. **Regístrate aquí**: nombre, correo y contraseña (mínimo 6).
+   - La **primera persona** que se registra queda como **Administrador**.
+   - Las demás quedan **pendientes**: no ven ni guardan nada hasta que un administrador las apruebe en la pestaña **Empleados**.
+3. Si Supabase tiene encendido *Confirm email*, a cada persona le llega un correo para confirmar antes de entrar. Para no depender de esos correos (Supabase gratis manda pocos por hora): **Authentication → Sign In / Providers → Email → apaga "Confirm email"**. Es seguro porque igual el administrador debe aprobar a cada persona.
+4. **Salir** cierra la sesión del equipo (útil en un PC compartido). Si no sales, el equipo recuerda la sesión.
+
+La base es la que decide quién es administrador y quién puede ver datos (políticas RLS al final de `esquema.sql`): aunque alguien modifique la app en su navegador, una cuenta pendiente o desactivada no puede leer ni escribir nada, y solo un administrador puede aprobar o cambiar roles.
 
 ## Cómo funciona
 
@@ -35,4 +39,4 @@ group by producto order by unidades desc limit 10;
 select * from v_cuadre_turnos where resultado in ('falta', 'sobra');
 ```
 
-En SQL Editor no se aplican las restricciones de la cuenta de la caja: no edites ni borres filas a mano, cámbialas desde la caja.
+En SQL Editor no se aplican las restricciones de las cuentas: no edites ni borres filas a mano, cámbialas desde la caja.
