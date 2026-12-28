@@ -23,46 +23,35 @@
       <span class="mariposa m1">🦋</span><span class="mariposa m2">🦋</span>
       <img class="logo-grande" src="img/logo.png" alt="La Casa del Buen Café">
       <h1 id="acceso-titulo">Caja registradora</h1>
-      <p class="sub" id="acceso-sub">Ingresa con tu usuario para empezar a vender</p>
+      <p class="sub" id="acceso-sub">Ingresa con tu correo para empezar a vender</p>
 
-      <form id="form-login" autocomplete="off">
-        <label for="login-usuario">Usuario</label>
-        <input id="login-usuario" required placeholder="ej: maria">
+      <form id="form-login" autocomplete="on">
+        <label for="login-correo">Correo</label>
+        <input id="login-correo" type="email" required autocomplete="username" placeholder="ej: maria@gmail.com">
         <label for="login-clave">Contraseña</label>
-        <input id="login-clave" type="password" required placeholder="••••••">
+        <input id="login-clave" type="password" required autocomplete="current-password" placeholder="••••••">
         <div id="login-error" class="error oculto"></div>
-        <button class="btn grande" type="submit">Entrar ☕</button>
+        <button class="btn grande" type="submit" id="login-entrar">Entrar ☕</button>
         <p class="cambiar">¿Eres nuevo en el equipo? <button type="button" class="link" data-ir="registro">Regístrate aquí</button></p>
       </form>
 
-      <form id="form-registro" class="oculto" autocomplete="off">
+      <form id="form-registro" class="oculto" autocomplete="on">
         <div id="aviso-primer-admin" class="aviso oculto">Eres la primera persona en registrarse: tu cuenta será la de <b>Administrador</b> (dueño). Podrás aprobar empleados, cambiar precios y ver todos los reportes.</div>
         <div id="aviso-pendiente" class="aviso oculto">Tu cuenta quedará <b>pendiente</b> hasta que el administrador la apruebe.</div>
         <label for="reg-nombre">Nombre completo</label>
         <input id="reg-nombre" required placeholder="ej: María Pérez">
-        <label for="reg-usuario">Usuario</label>
-        <input id="reg-usuario" required placeholder="sin espacios, ej: maria" pattern="[A-Za-z0-9._\-]{3,}">
+        <label for="reg-correo">Correo</label>
+        <input id="reg-correo" type="email" required autocomplete="username" placeholder="ej: maria@gmail.com">
         <label for="reg-clave">Contraseña</label>
-        <input id="reg-clave" type="password" required minlength="4" placeholder="mínimo 4 caracteres">
+        <input id="reg-clave" type="password" required minlength="6" autocomplete="new-password" placeholder="mínimo 6 caracteres">
         <label for="reg-clave2">Repite la contraseña</label>
-        <input id="reg-clave2" type="password" required minlength="4">
+        <input id="reg-clave2" type="password" required minlength="6" autocomplete="new-password">
         <div id="reg-error" class="error oculto"></div>
-        <button class="btn grande" type="submit">Crear cuenta 🦋</button>
+        <button class="btn grande" type="submit" id="reg-crear">Crear cuenta 🦋</button>
         <p class="cambiar">¿Ya tienes cuenta? <button type="button" class="link" data-ir="login">Inicia sesión</button></p>
       </form>
 
-      <!-- conexión obligatoria con la base de datos (Supabase) -->
       <div id="nube-cargando" class="oculto" style="text-align:center;padding:18px 0">☁️ Cargando datos de la base…</div>
-      <form id="form-nube" class="oculto" autocomplete="off">
-        <div class="aviso" id="nube-aviso">Este equipo aún no está conectado a la base de datos de la cafetería. Entra con la <b>cuenta de la caja</b> (la misma en todos los equipos).</div>
-        <label for="nube-correo">Correo de la cuenta de la caja</label>
-        <input id="nube-correo" type="email" required placeholder="ej: caja@tucorreo.com">
-        <label for="nube-clave">Contraseña</label>
-        <input id="nube-clave" type="password" required minlength="6" placeholder="mínimo 6 caracteres">
-        <div id="nube-error" class="error oculto"></div>
-        <button class="btn grande" type="submit" id="nube-entrar">Conectar ☁️</button>
-        <p class="cambiar">¿Primera vez? <button type="button" class="link" id="nube-crear">Crear la cuenta de la caja</button></p>
-      </form>
     </div>
   </section>
 
