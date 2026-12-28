@@ -827,7 +827,7 @@
   const TXT_NUBE = { conectando: "Conectando…", sincronizando: "Guardando…", ok: "Base de datos al día", error: "Error con la base de datos", sin_internet: "Sin internet (se guarda al volver)", desconectado: "Sin conectar" };
   function pintarNubeAjustes() {
     const caja = $("#aj-nube"); if (!caja || !NUBE) return;
-    caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos comparten los mismos datos en la base PostgreSQL (Supabase). Cada persona entra con su propio correo. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
+    caja.innerHTML = `<p style="font-size:.9rem">Todos los equipos comparten los mismos datos en la base PostgreSQL (Supabase). Cada persona entra con su propio correo. Estado: <b>${TXT_NUBE[NUBE.estado] || NUBE.estado}</b>${NUBE._wsVivo ? " · los cambios de otros equipos llegan al instante" : ""}${NUBE.ultimo ? " · " + fechaHora(NUBE.ultimo) : ""}${NUBE.error ? `<br><span style="color:#b00">${esc(NUBE.error)}</span>` : ""}</p>
       <p>Para abrir la caja en otro celular o PC solo entra a <b>${esc(location.protocol.startsWith("http") ? location.origin + location.pathname : "https://henrricson2.github.io/Buen_cafe/")}</b> y cada persona inicia sesión con su correo.</p>
       <p><button class="btn suave peq" id="aj-nube-ya">Sincronizar ahora</button></p>`;
     $("#aj-nube-ya").onclick = () => NUBE.sincronizar();

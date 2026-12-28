@@ -23,8 +23,9 @@ La base es la que decide quién es administrador y quién puede ver datos (polí
 
 ## Cómo funciona
 
-- Cada cambio se guarda en ~2 segundos; los demás equipos lo ven en máximo 10 segundos.
+- Cada cambio se sube en menos de un segundo y la base avisa **al instante** a los demás equipos conectados (Supabase Realtime), que lo traen enseguida. Si el aviso no llega (internet inestable), cada equipo revisa igual cada 10 segundos.
 - Sin internet se sigue vendiendo y todo sube al volver la conexión. Si dos cajas crean la misma factura sin internet, la segunda toma el siguiente número.
+- **Reglas de la base**: claves primarias en todas las tablas; claves foráneas (producto → categoría, venta → turno y empleado, turno → empleado, línea de venta → venta y producto); restricciones que rechazan precios o totales negativos, cantidades menores a 1, nombres vacíos y estados o roles que la caja no usa. Nada se borra de verdad: lo quitado queda con `borrado = true`. Los enlaces solo se llenan si el registro existe, así una venta nunca se rechaza por un enlace roto.
 - Cada tabla guarda el registro completo en `datos` (jsonb) y PostgreSQL llena solo las columnas para consultar (`fecha`, `total`, `empleado`, `metodo_pago`, …) y la tabla `venta_items`.
 
 ## Consultas
