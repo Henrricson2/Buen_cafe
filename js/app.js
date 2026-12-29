@@ -320,14 +320,20 @@
       : `<button class="btn peq" id="btn-abrir-turno-rapido">Abrir turno</button>`;
     const b = $("#btn-abrir-turno-rapido"); if (b) b.onclick = () => modalAbrirTurno();
   }
+  function fotoProducto(p) {
+    const src = window.FotosCaja ? FotosCaja.de(p.nombre) : "";
+    return `<span class="foto"><span class="ico">${icono(p.cat)}</span>${src ? `<img src="${src}" alt="" loading="lazy" decoding="async" width="400" height="300">` : ""}</span>`;
+  }
   function pintarProductos() {
     const q = $("#buscar").value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
     const lista = db.productos.filter((p) => p.activo &&
       (q ? (p.nombre + " " + p.opciones.map((o) => o.etq).join(" ")).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(q)
         : (catActiva === "todas" || p.cat === catActiva)));
     $("#productos").innerHTML = lista.length ? lista.map((p) =>
-      `<button class="producto" data-id="${p.id}"><span class="ico">${icono(p.cat)}</span><span class="nom">${esc(p.nombre)}</span><span class="pre">${precioDesde(p)}</span></button>`).join("")
+      `<button class="producto" data-id="${p.id}">${fotoProducto(p)}<span class="datos"><span class="nom">${esc(p.nombre)}</span><span class="pre">${precioDesde(p)}</span></span></button>`).join("")
       : `<div class="vacio" style="grid-column:1/-1"><div class="grande">🔎</div>No hay productos con ese nombre.</div>`;
+    // si una foto no carga, queda a la vista el ícono de la categoría
+    $$("#productos .foto img").forEach((i) => { i.onerror = () => i.remove(); });
     $$("#productos .producto").forEach((b) => b.onclick = () => {
       b.classList.remove("pop"); void b.offsetWidth; b.classList.add("pop");
       elegirProducto(db.productos.find((p) => p.id === b.dataset.id));
