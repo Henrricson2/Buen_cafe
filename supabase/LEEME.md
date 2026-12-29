@@ -18,6 +18,9 @@ Ya no hay una "cuenta de la caja" compartida ni pantalla para conectar el equipo
    - Las demás quedan **pendientes**: no ven ni guardan nada hasta que un administrador las apruebe en la pestaña **Empleados**.
 3. Si Supabase tiene encendido *Confirm email*, a cada persona le llega un correo para confirmar antes de entrar. Para no depender de esos correos (Supabase gratis manda pocos por hora): **Authentication → Sign In / Providers → Email → apaga "Confirm email"**. Es seguro porque igual el administrador debe aprobar a cada persona.
 4. **Salir** cierra la sesión del equipo (útil en un PC compartido). Si no sales, el equipo recuerda la sesión.
+5. **¿Olvidaste tu contraseña?** (pantalla de ingreso): la persona escribe su correo, le llega un enlace y al abrirlo pone una contraseña nueva. Para que funcione hay que configurar una vez en Supabase:
+   - **Authentication → URL Configuration → Site URL**: `https://henrricson2.github.io/Buen_cafe/` (viene como `http://localhost:3000`, y con ese valor los enlaces de los correos abren una página que no existe).
+   - **Authentication → Emails → SMTP Settings**: recomendado, poner un servicio de correo propio. El que trae Supabase es de prueba: manda muy pocos correos por hora y, según su documentación, puede rechazar direcciones que no sean del equipo del proyecto.
 
 La base es la que decide quién es administrador y quién puede ver datos (políticas RLS al final de `esquema.sql`): aunque alguien modifique la app en su navegador, una cuenta pendiente o desactivada no puede leer ni escribir nada, y solo un administrador puede aprobar o cambiar roles.
 
