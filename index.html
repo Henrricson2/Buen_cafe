@@ -30,6 +30,7 @@
         <input id="login-correo" type="email" required autocomplete="username" placeholder="ej: maria@gmail.com">
         <label for="login-clave">Contraseña</label>
         <input id="login-clave" type="password" required autocomplete="current-password" placeholder="••••••">
+        <p class="olvide"><button type="button" class="link" data-ir="olvide">¿Olvidaste tu contraseña?</button></p>
         <div id="login-error" class="error oculto"></div>
         <button class="btn grande" type="submit" id="login-entrar">Entrar ☕</button>
         <p class="cambiar">¿Eres nuevo en el equipo? <button type="button" class="link" data-ir="registro">Regístrate aquí</button></p>
@@ -49,6 +50,25 @@
         <div id="reg-error" class="error oculto"></div>
         <button class="btn grande" type="submit" id="reg-crear">Crear cuenta 🦋</button>
         <p class="cambiar">¿Ya tienes cuenta? <button type="button" class="link" data-ir="login">Inicia sesión</button></p>
+      </form>
+
+      <form id="form-olvide" class="oculto" autocomplete="on">
+        <label for="olv-correo">Correo con el que te registraste</label>
+        <input id="olv-correo" type="email" required autocomplete="username" placeholder="ej: maria@gmail.com">
+        <div id="olv-error" class="error oculto"></div>
+        <button class="btn grande" type="submit" id="olv-enviar">Enviar enlace 📧</button>
+        <p class="cambiar">¿Ya la recordaste? <button type="button" class="link" data-ir="login">Inicia sesión</button></p>
+      </form>
+
+      <form id="form-nueva" class="oculto" autocomplete="on">
+        <input id="nueva-correo" type="email" autocomplete="username" class="oculto" tabindex="-1" aria-hidden="true">
+        <label for="nueva-clave">Contraseña nueva</label>
+        <input id="nueva-clave" type="password" required minlength="6" autocomplete="new-password" placeholder="mínimo 6 caracteres">
+        <label for="nueva-clave2">Repite la contraseña nueva</label>
+        <input id="nueva-clave2" type="password" required minlength="6" autocomplete="new-password">
+        <div id="nueva-error" class="error oculto"></div>
+        <button class="btn grande" type="submit" id="nueva-guardar">Guardar contraseña 🔒</button>
+        <p class="cambiar"><button type="button" class="link" id="nueva-cancelar">Cancelar</button></p>
       </form>
 
       <div id="nube-cargando" class="oculto" style="text-align:center;padding:18px 0">☁️ Cargando datos de la base…</div>

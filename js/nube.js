@@ -28,6 +28,10 @@
   // sin la cuenta de la caja no deja leer ni escribir nada).
   const DEFECTO = { url: "https://tgacolcrzuacjlsqjrhr.supabase.co", llave: "sb_publishable_lQiMElB_SeBtvZ31aD0Hjg_J7o_XaZH" };
   const conf = () => ({ ...DEFECTO, ...(leerJSON(K_CONF) || {}) });
+  // sesión temporal del enlace "Olvidé mi contraseña": solo vive en esta pestaña hasta guardar la nueva
+  const K_RECUPERAR = "buencafe_recuperar";
+  const PAGINA = "https://henrricson2.github.io/Buen_cafe/";
+  const estaPagina = () => (location.protocol.startsWith("http") ? location.origin + location.pathname : PAGINA);
   const K_RESPALDO = "buencafe_caja_local_antes_de_conectar";
   const b64 = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const deB64 = (t) => JSON.parse(decodeURIComponent(escape(atob(t.replace(/-/g, "+").replace(/_/g, "/")))));
@@ -38,8 +42,7 @@
     return null;
   }
   function linkDeConf(c) {
-    const pagina = location.protocol.startsWith("http") ? location.origin + location.pathname : "https://henrricson2.github.io/Buen_cafe/";
-    return pagina + "#nube=" + b64({ url: c.url, llave: c.llave, correo: c.correo });
+    return estaPagina() + "#nube=" + b64({ url: c.url, llave: c.llave, correo: c.correo });
   }
 
   const copia = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
@@ -318,6 +321,61 @@
         localStorage.setItem(K_CONF, JSON.stringify({ ...(leerJSON(K_CONF) || {}), correo }));
       }
       return { confirmar: false };
+    },
+    // ---------------------------------------------------------------- olvidé mi contraseña
+    // 1. Supabase le manda a la persona un correo con un enlace que vuelve a esta página
+    async pedirClaveNueva(correo) {
+      const c = conf();
+      const r = await pedir(c.url + "/auth/v1/recover?redirect_to=" + encodeURIComponent(estaPagina()), { method: "POST", headers: { apikey: c.llave, "Content-Type": "application/json" }, body: JSON.stringify({ email: String(correo || "").trim().toLowerCase() }) });
+      if (r.ok) return;
+      const j = await r.json().catch(() => ({}));
+      const m = j.msg || j.error_description || j.message || "", cod = j.error_code || "";
+      const seg = m.match(/after (\d+) second/i);
+      throw new Error(seg ? `Acabas de pedir un enlace. Espera ${seg[1]} segundos y vuelve a intentarlo.`
+        : r.status === 429 ? "Se enviaron muchos correos en poco tiempo. Espera una hora e inténtalo de nuevo."
+        : cod === "email_address_not_authorized" || /not authorized/i.test(m) ? "La caja todavía no puede enviar correos a esta dirección. Avísale al administrador."
+        : r.status >= 500 ? "No se pudo enviar el correo. Inténtalo de nuevo en unos minutos."
+        : m || "No se pudo enviar el correo");
+    },
+    // 2. Al volver desde un correo de Supabase, los datos vienen después del # de la dirección.
+    // Devuelve "recuperar", "confirmado", "vencido" o null, y limpia la dirección.
+    leerEnlaceCorreo() {
+      const p = new URLSearchParams(location.hash.slice(1));
+      const acceso = p.get("access_token"), error = p.get("error_code") || p.get("error");
+      if (acceso || error) history.replaceState(null, "", location.pathname + location.search);
+      if (error) return "vencido";
+      if (acceso && p.get("type") === "recovery") {
+        sessionStorage.setItem(K_RECUPERAR, JSON.stringify({ acceso, renovar: p.get("refresh_token"), vence: Date.now() + ((+p.get("expires_in") || 3600) - 60) * 1000, uid: sub(acceso) }));
+        return "recuperar";
+      }
+      if (acceso) return "confirmado";
+      return this._recuperacion() ? "recuperar" : null; // recargó la página antes de guardar la nueva
+    },
+    _recuperacion() {
+      try { const t = JSON.parse(sessionStorage.getItem(K_RECUPERAR)); return t && t.vence > Date.now() ? t : null; } catch (e) { return null; }
+    },
+    correoRecuperacion() { const t = this._recuperacion(); try { return deB64(t.acceso.split(".")[1]).email || ""; } catch (e) { return ""; } },
+    olvidarRecuperacion() { sessionStorage.removeItem(K_RECUPERAR); },
+    // 3. Guarda la contraseña nueva. Devuelve true si la persona queda con la sesión abierta, o
+    // false si en este equipo está abierta la de otra persona (no se cierra: puede tener ventas sin subir).
+    async guardarClaveNueva(clave) {
+      const c = conf(), t = this._recuperacion();
+      const vencido = () => { this.olvidarRecuperacion(); return new ErrorNube("El enlace ya venció. Pide uno nuevo.", "vencido"); };
+      if (!t) throw vencido();
+      const r = await pedir(c.url + "/auth/v1/user", { method: "PUT", headers: { apikey: c.llave, Authorization: "Bearer " + t.acceso, "Content-Type": "application/json" }, body: JSON.stringify({ password: clave }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const m = j.msg || j.error_description || j.message || "", cod = j.error_code || "";
+        if (r.status === 401 || r.status === 403) throw vencido();
+        throw new Error(cod === "same_password" || /different from the old/i.test(m) ? "Esa es la contraseña que ya tenías. Escribe una distinta, o cancela y entra con ella."
+          : cod === "weak_password" || /password/i.test(m) ? "La contraseña es muy débil: usa una más larga, con letras y números."
+          : m || "No se pudo guardar la contraseña");
+      }
+      this.olvidarRecuperacion();
+      if (this.conSesion() && this.uid() !== t.uid) return false;
+      localStorage.setItem(K_TOKEN, JSON.stringify(t));
+      if (j.email) localStorage.setItem(K_CONF, JSON.stringify({ ...(leerJSON(K_CONF) || {}), correo: j.email }));
+      return true;
     },
     // Registro de la persona en la caja (la base decide: primera = admin, demás = pendiente)
     async registro(nombre) {

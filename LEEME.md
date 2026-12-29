@@ -38,6 +38,8 @@ En **Ajustes → Elegir dónde guardar buen_cafe.db** (Chrome o Edge en el compu
 ## Cambiar precios
 Pestaña **Menú** (administrador). Los cambios se guardan solos.
 
+Las fotos están en `img/productos/` y se buscan por el nombre del producto en `js/fotos.js`. Si cambias el nombre de un producto o creas uno nuevo, muestra el ícono de su categoría hasta que se agregue ahí. Para reemplazar una foto por una propia, guarda la nueva con el mismo nombre de archivo y sube el número de versión en `sw.js`.
+
 ## En el celular
 La caja se adapta sola a la pantalla del celular: las pestañas quedan abajo y el pedido se abre con el botón verde "Ver pedido".
 Para abrirla en el celular entra a **https://henrricson2.github.io/Buen_cafe/** (publicada con GitHub Pages). Desde Chrome (Android) o Safari (iPhone) se puede "Agregar a pantalla de inicio" y queda como una app con el logo, que funciona sin internet.
