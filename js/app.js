@@ -127,10 +127,18 @@
     $("#nube-cargando").classList.toggle("oculto", cual !== "cargando");
     $("#form-login").classList.toggle("oculto", cual !== "login");
     $("#form-registro").classList.toggle("oculto", cual !== "registro");
+    $("#form-olvide").classList.toggle("oculto", cual !== "olvide");
+    $("#form-nueva").classList.toggle("oculto", cual !== "nueva");
     $$(".error").forEach((e) => e.classList.add("oculto"));
     if (cual === "cargando") { $("#acceso-titulo").textContent = "Caja registradora"; $("#acceso-sub").textContent = "Un momento…"; return; }
-    $("#acceso-titulo").textContent = cual === "login" ? "Caja registradora" : "Crea tu cuenta";
-    $("#acceso-sub").textContent = cual === "login" ? "Ingresa con tu correo para empezar a vender" : "Con tu correo y una contraseña";
+    const [titulo, sub] = {
+      login: ["Caja registradora", "Ingresa con tu correo para empezar a vender"],
+      registro: ["Crea tu cuenta", "Con tu correo y una contraseña"],
+      olvide: ["¿Olvidaste tu contraseña?", "Te enviamos un correo con un enlace para poner una nueva"],
+      nueva: ["Crea tu contraseña nueva", NUBE.correoRecuperacion() ? "Para " + NUBE.correoRecuperacion() : "Escríbela dos veces para confirmar"]
+    }[cual];
+    $("#acceso-titulo").textContent = titulo;
+    $("#acceso-sub").textContent = sub;
     if (cual === "registro") {
       $("#aviso-primer-admin").classList.add("oculto"); $("#aviso-pendiente").classList.add("oculto");
       NUBE.hayAdmin().then((hay) => {
@@ -144,6 +152,8 @@
       if (!$("#login-correo").value && NUBE.correo()) $("#login-correo").value = NUBE.correo();
       f = $("#login-correo").value ? $("#login-clave") : $("#login-correo");
     }
+    if (cual === "olvide") { f = $("#olv-correo"); f.value = $("#login-correo").value || f.value; }
+    if (cual === "nueva") { f = $("#nueva-clave"); $("#nueva-correo").value = NUBE.correoRecuperacion(); }
     setTimeout(() => f.focus(), 30);
   }
   $$("[data-ir]").forEach((b) => b.addEventListener("click", () => mostrarAcceso(b.dataset.ir)));
@@ -211,6 +221,43 @@
       catch (er) { NUBE.desconectar(); mostrarAcceso("login"); errorEn("#login-error", er.message || String(er)); }
     });
   });
+
+  // Olvidé mi contraseña: pedir el correo con el enlace
+  $("#form-olvide").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const correo = $("#olv-correo").value.trim().toLowerCase();
+    $("#olv-error").classList.add("oculto");
+    if (!correoValido(correo)) return errorEn("#olv-error", "Escribe un correo válido.");
+    conBoton($("#olv-enviar"), "Enviando…", async () => {
+      try { await NUBE.pedirClaveNueva(correo); }
+      catch (er) { return errorEn("#olv-error", er.message || String(er)); }
+      $("#login-correo").value = correo;
+      mostrarAcceso("login");
+      alerta("Revisa tu correo 📧", `Si <b>${esc(correo)}</b> tiene una cuenta en la caja, en unos minutos te llega un correo con un enlace para poner una contraseña nueva. Si no lo ves, mira en <b>spam</b> o correo no deseado.`);
+    });
+  });
+  // …y guardar la contraseña nueva al volver desde ese enlace
+  $("#form-nueva").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const c1 = $("#nueva-clave").value, c2 = $("#nueva-clave2").value;
+    $("#nueva-error").classList.add("oculto");
+    if (c1.length < 6) return errorEn("#nueva-error", "La contraseña debe tener mínimo 6 caracteres.");
+    if (c1 !== c2) return errorEn("#nueva-error", "Las contraseñas no coinciden.");
+    conBoton($("#nueva-guardar"), "Guardando…", async () => {
+      let entra;
+      try { entra = await NUBE.guardarClaveNueva(c1); }
+      catch (er) {
+        if (er.tipo !== "vencido") return errorEn("#nueva-error", er.message || String(er));
+        $("#form-nueva").reset(); mostrarAcceso("olvide");
+        return errorEn("#olv-error", er.message);
+      }
+      $("#form-nueva").reset();
+      await abrirCaja();
+      if (entra) toast("Contraseña guardada 🔒");
+      else alerta("Contraseña guardada 🔒", "En este equipo está abierta la sesión de otra persona. Para entrar con la tuya, pulsa <b>Salir</b> y luego usa tu correo y la contraseña nueva.");
+    });
+  });
+  $("#nueva-cancelar").addEventListener("click", () => { NUBE.olvidarRecuperacion(); $("#form-nueva").reset(); abrirCaja(); });
 
   function iniciarSesion(u) {
     yo = u;
@@ -757,7 +804,7 @@
     const etq = { activo: '<span class="etiqueta verde">Activo</span>', pendiente: '<span class="etiqueta">Pendiente</span>', inactivo: '<span class="etiqueta gris">Inactivo</span>' };
     $("#vista-empleados").innerHTML = `
       <div class="titulo-vista"><h2>👥 Empleados</h2></div>
-      <p style="font-size:.9rem">Cada persona se registra en la caja con su propio correo y contraseña. Aquí apruebas a los nuevos, les das o quitas el rol de administrador y desactivas a quien ya no trabaje. Para cambiar la contraseña cada quien usa la suya (o se crea otra cuenta).</p>
+      <p style="font-size:.9rem">Cada persona se registra en la caja con su propio correo y contraseña. Aquí apruebas a los nuevos, les das o quitas el rol de administrador y desactivas a quien ya no trabaje. Si alguien olvida su contraseña, puede poner una nueva desde <b>¿Olvidaste tu contraseña?</b> en la pantalla de ingreso.</p>
       <div class="panel scroll-x"><table>
         <tr><th>Nombre</th><th>Correo</th><th>Rol</th><th>Estado</th><th>Turno</th><th class="num">Vendido hoy</th><th>Acciones</th></tr>
         ${db.usuarios.map((u) => `<tr>
@@ -941,7 +988,7 @@
   // ================================================================ INICIO
   cargar();
   // Si este equipo ya tenía la sesión abierta se entra directo; si no, se pide el correo
-  NUBE.iniciar({ obtener: () => db, reemplazar: reemplazarDesdeNube }).then(() => {
+  function abrirCaja() {
     if (!NUBE.conSesion()) return mostrarAcceso("login");
     mostrarAcceso("cargando");
     return entrarConSesion("").catch((er) => {
@@ -952,5 +999,12 @@
       }
       NUBE.desconectar(); mostrarAcceso("login"); errorEn("#login-error", er.message || String(er));
     });
+  }
+  const enlace = NUBE.leerEnlaceCorreo(); // ¿viene de un correo de Supabase?
+  NUBE.iniciar({ obtener: () => db, reemplazar: reemplazarDesdeNube }).then(async () => {
+    if (enlace === "recuperar") return mostrarAcceso("nueva");
+    await abrirCaja();
+    if (enlace === "vencido") alerta("El enlace ya no sirve", "Los enlaces del correo vencen y solo se pueden usar una vez. Si olvidaste tu contraseña, pide otro en <b>¿Olvidaste tu contraseña?</b>");
+    if (enlace === "confirmado") alerta("Correo confirmado ✅", "Ya puedes entrar con tu correo y tu contraseña.");
   });
 })();
